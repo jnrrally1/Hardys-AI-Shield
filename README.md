@@ -2,6 +2,8 @@
 
 UG iEnabler AI Shield is an offline educational prototype for validating fictional security events, applying explainable rules, storing results in SQLite, and reviewing them in a local dashboard. It is not an official University of Ghana system and has no integration with UG or iEnabler.
 
+**Authoritative project root:** `C:\Users\KC-USER 63\UG-iEnabler-AI-Shield`. Run commands and make changes from this folder. Do not work in the nested `UG-iEnabler-AI-Shield` copy; it is a separate, older duplicate and is not the maintained project root.
+
 ## Safety boundaries
 
 - Use the documented fictional accounts and simulated source identifiers only.
@@ -22,7 +24,7 @@ app/simulator.py -> app/log_parser.py -> app/detections.py
                          app/dashboard_data.py -> dashboard.py
 ```
 
-`log_parser.py` enforces the exact event contract before detection or writes. `detections.py` currently keeps the original repeated-failed-login detector. `storage.py` uses parameterized SQLite operations, transactions, foreign keys, CHECK constraints, and stable rule IDs. `dashboard_data.py` verifies database identity and filters alerts against their event relationships. The dashboard accesses data through these interfaces.
+`log_parser.py` enforces the exact event contract before detection or writes. `detections.py` implements all six documented rule detectors. `storage.py` uses parameterized SQLite operations, transactions, foreign keys, CHECK constraints, and stable rule IDs. `dashboard_data.py` verifies database identity and filters alerts against their event relationships. The dashboard accesses data through these interfaces.
 
 ## Simulated event contract
 
@@ -71,9 +73,9 @@ AUTH-003 checks cover three different things:
 
 - **Metadata format:** storage and dashboard reject descriptions that do not follow the exact envelope, including missing, malformed, duplicate, or unknown fields and deviation codes.
 - **Metadata consistency:** they compare the stored account, source, timestamp, count, severity, baseline version, and recognized deviation code format with the one linked simulated successful-login event.
-- **Authenticity of the original deviation decision:** this is **not** established. One recognized deviation code can be substituted for another recognized code while keeping the envelope structurally valid, and storage/dashboard cannot detect that substitution. Schema v2 does not persist trusted baseline provenance or authenticated metadata. Independent proof would require trusted baseline provenance or authenticated metadata, which is outside this schema-v2 prototype. A structurally valid AUTH-003 alert is not proof that the claimed deviation actually occurred, and it is not evidence of malicious activity or actual UG/iEnabler behavior.
+- **Authenticity of the original deviation decision:** storage and the dashboard's relationship/metadata checks do not authenticate it; a structurally valid recognized-code substitution can pass those checks. The Stage 5.6 reviewer explanation separately replays the linked event against the current in-code version-1 baseline and withholds the explanation when the codes disagree. This replay checks consistency with the baseline currently installed in the project. It does not prove who authorized that baseline or that it is the baseline provenance used when the alert was originally generated. Independent provenance requires trusted or authenticated baseline data, which is outside schema v2. A structurally valid AUTH-003 alert is not evidence of malicious activity or actual UG/iEnabler behavior.
 
-**Stage 5.3 acceptance criteria:** require rejection of missing, malformed, duplicate, and unknown deviation codes; require consistency of source, account, timestamp, count, severity, and baseline version with the linked event and metadata format; explicitly exclude detection of substitution between recognized deviation codes. Other rule IDs remain relationship contracts only; they have no detection algorithms in this prototype. Contributor event types are enforced for every persisted alert.
+Storage and dashboard relationship checks enforce permitted contributor event types for every persisted alert. When the current session has the exact original batch, the dashboard's reviewer explanation replays the selected rule against that batch and current detector defaults. For AUTH-003, that replay can identify a mismatch with the current in-code baseline, but it does not authenticate the provenance or authorization of that baseline. Stored schema-v2 metadata by itself remains unauthenticated, and consistency checks alone cannot prove that the original deviation decision was genuine.
 
 ## SQLite schema version 2
 
@@ -108,6 +110,16 @@ $env:UG_IENABLER_SHIELD_DATABASE = (Resolve-Path .\data\shield-v2.db).Path
 
 The setup command is optional and must target a new path. The first run displays an empty database. The dashboard button creates fictional events and stores them atomically with any resulting `AUTH-001` alert. No external server, live UG system, or student account is contacted.
 
+### Reviewer-facing dashboard
+
+The dashboard includes a rule guide for all six implemented rules and an alert investigation explanation. Schema v2 stores event-to-alert links but not the original detection batch. Therefore database records alone cannot establish the original detector input, and the dashboard does not replay against all stored events. It retains the exact event batch in the current Streamlit session only for alerts generated and saved by that session. For those alerts, it validates the stored relationships and replays against that exact batch before showing the qualification. For older alerts or alerts whose in-session batch is unavailable, it withholds the replay-based explanation and says the original context is unavailable. It does not infer batch membership from event attributes or rely on the free-form description as proof.
+
+Explanations are computed across the presented alert set. If two valid records have the same rule, contributors, account, detection time, severity, and rule-specific metadata but different alert IDs, neither gets a replay explanation; the dashboard reports the duplicate ambiguity. Distinct alerts from the same rule remain explainable when their original batch context is available.
+
+The **Run fixed fictional evaluation** button runs the existing in-memory Stage 5.5 harness only when explicitly selected. It does not call the random event simulator, use current time to alter scenarios, or write results to SQLite or project data files. Scenario-level metrics score scenario/rule pairs; alert-level metrics compare individual alerts one-to-one. Invalid-input checks are shown separately. An incomplete run remains visibly incomplete, and detector exceptions are listed. All scenarios are authored fiction: these metrics do not measure real-world UG/iEnabler effectiveness.
+
+The dashboard replay uses the current code and the current fictional version-1 login baseline. It improves reviewability but is not authenticated provenance. In particular, schema-v2 storage metadata alone cannot prove who supplied a baseline or establish real-world security claims.
+
 ## Tests
 
 Run from the project root:
@@ -117,6 +129,24 @@ python -m unittest discover -s tests -v
 ```
 
 Tests use temporary databases and fictional fixtures. They do not use the configured default database.
+
+## Stage 5.5 fictional evaluation
+
+Run the deterministic offline scenario harness from the project root:
+
+```powershell
+python -m app.evaluation
+```
+
+The harness evaluates 18 fixed, fictional event scenarios against all six current rules and separately checks invalid event batches, configurations, and the fictional AUTH-003 baseline. It prints scenario-level confusion counts and metrics, alert-level exact one-to-one matching results, invalid-input checks, and any failures. It uses fixed UTC timestamps and stable fixture IDs; it does not use the random simulator, current time, the dashboard, a database, or network services.
+
+Scenario-level results score each valid scenario against each rule, so true negatives are limited to this deliberately authored scenario-by-rule matrix. Alert-level matching requires the same rule ID, related event IDs, account, timestamp, and complete expected detector output. The rule ID is part of the match key, so two different rules cannot satisfy each other's expected alerts. Multiple alerts expected for one scenario are matched one-to-one; extras are false positives and missing alerts are false negatives. Invalid-input rejection checks are reported separately and are not treated as true negatives.
+
+Some existing interfaces do not expose all context as dedicated fields. AUTH-001 aggregates a username's failures across sources but does not return a source field; evaluation checks its exact event IDs and those fixture events' source IDs. AUTH-002 has no dedicated source property, so evaluation checks its source-bearing description and the related event records; storage/dashboard additionally require the linked events to share one source. Schema v2 also does not store a general structured count/window for every rule. The harness compares the full detector output before persistence and uses the strongest persisted evidence available—linked event IDs, stored description/timestamp, and independent dashboard relationship verification—after persistence. A dashboard acceptance is not treated as proof of unpersisted metadata authenticity.
+
+The evaluation fixtures and their expected results are fictional test labels only. Precision, recall, F1, and confusion counts from this small authored catalogue do **not** estimate real-world detection performance or provide evidence about UG/iEnabler security. AUTH-003 retains the schema-v2 provenance limitation documented above: storage and relationship/metadata checks cannot authenticate the original baseline provenance. The reviewer explanation can compare the stored codes with the current in-code baseline, but that consistency replay is not authenticated provenance.
+
+Persistence integration tests use unique temporary databases. They do not read or write `data/shield.db`; no evaluation setup command is required.
 
 ## Limitations
 

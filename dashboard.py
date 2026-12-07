@@ -6,13 +6,14 @@ from app.dashboard_data import (
     FreshDatabaseRequired,
     configured_dashboard_database_path,
     daily_activity,
-    event_records_for_alert,
     load_dashboard_records,
     prepare_dashboard_database,
     severity_totals,
     generate_and_store_sample_batch,
     verified_simulated_alerts,
 )
+from app.evaluation_dashboard import evaluation_view_data, run_fixed_evaluation
+from app.rule_explanations import RULE_CATALOGUE, build_alert_explanations
 from app.storage import StorageError
 
 
@@ -46,6 +47,9 @@ st.caption("All counts, charts, alerts, and investigation records below are SIMU
 if st.button("Generate and process fictional test events", type="primary"):
     try:
         generated_events, generated_alerts = generate_and_store_sample_batch(database_path)
+        original_batches = st.session_state.setdefault("original_event_batches", {})
+        for generated_alert in generated_alerts:
+            original_batches[generated_alert["alert_id"]] = [dict(event) for event in generated_events]
         st.session_state["save_feedback"] = (
             f"Saved {len(generated_events)} simulated events and "
             f"{len(generated_alerts)} simulated alerts."
@@ -100,9 +104,97 @@ if activity_rows:
 else:
     st.info("No simulated activity is stored yet. Use the button above to create a sample batch.")
 
+st.subheader("SIMULATED rule guide")
+st.caption("These explainable rules describe fictional test patterns, not verified vulnerabilities or real incidents.")
+for rule_id, rule in RULE_CATALOGUE.items():
+    with st.expander(f"{rule_id} — {rule['name']}"):
+        st.write(f"**What it detects:** {rule['detects']}")
+        st.write(f"**Contributing event types:** {', '.join(rule['event_types'])}")
+        if rule["threshold"] is not None:
+            st.write(
+                f"**Default condition:** at least {rule['threshold']} qualifying events/accounts "
+                f"within {rule['window_seconds']} seconds."
+            )
+        st.write(f"**Default severity:** {rule['severity'].title()}")
+        st.write(f"**Grouping and selection:** {rule['grouping']}")
+        st.write(f"**Interpretation:** {rule['meaning']}")
+        st.info(rule["does_not_prove"])
+
+st.subheader("SIMULATED evaluation")
+st.warning(
+    "This fixed, authored scenario set contains fictional data only. Its metrics do not measure "
+    "real-world UG/iEnabler effectiveness or establish that any real vulnerability exists."
+)
+if st.button("Run fixed fictional evaluation", key="run_fixed_evaluation"):
+    try:
+        st.session_state["fixed_evaluation_report"] = run_fixed_evaluation()
+    except Exception as error:
+        # This is an unexpected harness-level failure, distinct from detector
+        # exceptions that the report identifies by scenario and rule.
+        st.session_state["fixed_evaluation_error"] = type(error).__name__
+        st.session_state.pop("fixed_evaluation_report", None)
+
+evaluation_error = st.session_state.pop("fixed_evaluation_error", None)
+if evaluation_error:
+    st.error(f"The evaluation harness could not complete ({evaluation_error}). No evaluation data was saved.")
+
+evaluation_report = st.session_state.get("fixed_evaluation_report")
+if evaluation_report is not None:
+    evaluation_view = evaluation_view_data(evaluation_report)
+    if not evaluation_view["evaluation_complete"]:
+        st.error("Evaluation is INCOMPLETE. Exception-affected pairs are excluded from metrics.")
+    elif evaluation_view["passed"]:
+        st.success("Evaluation completed and all fixed scenario expectations matched.")
+    else:
+        st.error("Evaluation completed, but one or more fixed scenario expectations failed.")
+    st.write(
+        f"Scenarios: {evaluation_view['scenario_count']} · "
+        f"expected alerts: {evaluation_view['expected_alert_count']} · "
+        f"actual alerts: {evaluation_view['actual_alert_count']}"
+    )
+
+    st.markdown("**Scenario-level metrics** — each scenario/rule pair is one observation; "
+                "true negatives apply only to this authored catalogue.")
+    st.dataframe(evaluation_view["scenario_level_per_rule"], use_container_width=True, hide_index=True)
+    st.write("Overall scenario-level metrics:", evaluation_view["scenario_level_overall"])
+
+    st.markdown("**Alert-level metrics** — expected alerts are matched one-to-one; extra and missing alerts are counted separately.")
+    st.dataframe(evaluation_view["alert_level_per_rule"], use_container_width=True, hide_index=True)
+    st.write("Overall alert-level metrics:", evaluation_view["alert_level_overall"])
+
+    invalid_checks = evaluation_view["invalid_input_checks"]
+    st.markdown("**Invalid-input checks** — reported separately from detection metrics.")
+    st.write(f"{invalid_checks['passed']}/{invalid_checks['total']} rejected as expected; "
+             f"{invalid_checks['failed']} failed.")
+
+    if evaluation_view["exceptions"]:
+        st.markdown("**Unexpected detector exceptions**")
+        st.dataframe(evaluation_view["exceptions"], use_container_width=True, hide_index=True)
+
+    with st.expander("Fixed scenario outcomes"):
+        st.dataframe(evaluation_view["scenario_rows"], use_container_width=True, hide_index=True)
+
 st.subheader("SIMULATED alert investigation")
 if alerts:
     alert_by_id = {alert["alert_id"]: alert for alert in alerts}
+    explanation_results = build_alert_explanations(
+        alerts,
+        stored_events,
+        st.session_state.get("original_event_batches", {}),
+    )
+    explanation_by_id = {
+        result["alert_id"]: result
+        for result in explanation_results
+        if isinstance(result.get("alert_id"), str)
+    }
+    duplicate_explanation_count = sum(
+        result.get("status") == "duplicate" for result in explanation_results
+    )
+    if duplicate_explanation_count:
+        st.warning(
+            f"{duplicate_explanation_count} alert record(s) are part of semantic duplicate groups. "
+            "No duplicate copy is selected as the genuine record, and explanations are withheld."
+        )
     selected_id = st.selectbox(
         "Choose a simulated alert",
         options=list(alert_by_id),
@@ -111,35 +203,48 @@ if alerts:
         ),
     )
     selected = alert_by_id[selected_id]
+    explanation = explanation_by_id.get(selected_id, {
+        "available": False,
+        "status": "context_unavailable",
+        "reason": "Original detection context is unavailable; stored schema-v2 records do not preserve event-batch membership.",
+    })
     st.markdown("**Record label:** `SIMULATED`")
     st.write(f"**Severity:** {selected['severity'].title()}")
-    st.write(f"**Rule ID:** {selected['rule_id']}")
-    if selected.get("description"):
-        st.write(f"**Simulated finding:** {selected['description']}")
-    if selected["rule_id"] == "AUTH-002":
-        st.write(f"**Distinct fictional accounts:** {selected['distinct_account_count']}")
+    if explanation.get("available"):
+        st.write(f"**Rule:** {explanation['rule_id']} — {explanation['rule_name']}")
+        st.write(f"**What this rule checks:** {explanation['rule_explanation']}")
+        st.write(f"**Why it qualified:** {explanation['qualification']}")
+        st.write(f"**Contributor relationship:** {explanation['relationship']}")
+        st.info(explanation["interpretation_limit"])
+    elif explanation.get("status") == "duplicate":
+        st.error(explanation["reason"])
+    else:
+        st.warning(explanation.get(
+            "reason",
+            "A replay-based explanation is unavailable for this alert.",
+        ))
     st.write(f"**Detection timestamp:** {selected['detection_timestamp']}")
     st.write("**Related event IDs:**")
     st.code("\n".join(selected["related_event_ids"]) or "No related event IDs")
 
-    related = event_records_for_alert(selected, events)
     st.write("**Matching simulated event records:**")
-    if related:
+    if explanation.get("available") and explanation["related_events"]:
         st.dataframe(
             [
                 {
                     "record label": "SIMULATED",
                     "event ID": event["event_id"],
+                    "fictional username": event["username"],
                     "event type": event["event_type"],
                     "simulated source ID": event["simulated_source_id"],
                     "timestamp": event["timestamp"],
                 }
-                for event in related
+                for event in explanation["related_events"]
             ],
             use_container_width=True,
             hide_index=True,
         )
-    else:
+    elif explanation.get("available"):
         st.info("No matching simulated event records were returned for this alert.")
 else:
     st.info("No simulated alerts are stored yet. Generate a sample batch to investigate one.")
