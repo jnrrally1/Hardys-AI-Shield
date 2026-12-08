@@ -1,6 +1,7 @@
 """Tests for the synthetic-only transient request feature extractor."""
 import unittest
 
+from app.priority2_detections import detect_sql_injection_indicators
 from app.synthetic_request_feature_extractor import (
     MAX_SAMPLE_LENGTH, SyntheticFeatureExtractionError,
     extract_synthetic_request_features,
@@ -42,6 +43,11 @@ class SyntheticRequestFeatureExtractorTests(unittest.TestCase):
             event["pattern_codes"],
             ["sqli", "path_traversal", "file_inclusion"],
         )
+
+    def test_extracted_event_reaches_existing_web_detector(self):
+        event = extract_synthetic_request_features(sample("/search?q=' OR 1=1"))
+        alerts = detect_sql_injection_indicators([event])
+        self.assertEqual([alert["rule_id"] for alert in alerts], ["WEB-001"])
 
     def test_xss_and_command_injection_feature_shapes(self):
         xss = extract_synthetic_request_features(sample("/search?q=<script>"))
