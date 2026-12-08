@@ -42,7 +42,7 @@ class AdditionalV2ContractError(ValueError):
 
 
 def validate_v2_configuration(rule_id: str, configuration: Any) -> dict[str, int]:
-    if rule_id not in RULES or not isinstance(configuration, dict):
+    if not isinstance(rule_id, str) or rule_id not in RULES or not isinstance(configuration, dict):
         raise AdditionalV2ContractError("Rule configuration is invalid")
     if rule_id in {"SESSION-001"}:
         expected = {"maximum_active_sessions"}
@@ -64,7 +64,7 @@ def validate_v2_configuration(rule_id: str, configuration: Any) -> dict[str, int
 
 
 def validate_v2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
-    if rule_id not in RULES or not isinstance(alert, dict):
+    if not isinstance(rule_id, str) or rule_id not in RULES or not isinstance(alert, dict):
         raise AdditionalV2ContractError("Alert is invalid")
     spec = RULES[rule_id]
     required = {
@@ -78,7 +78,7 @@ def validate_v2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise AdditionalV2ContractError("Alert rule identity is invalid")
     if alert["severity"] != spec["severity"]:
         raise AdditionalV2ContractError("Alert severity is invalid")
-    if alert["username"] not in VALID_USERNAMES:
+    if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise AdditionalV2ContractError("Alert account is invalid")
     if type(alert["time_window_seconds"]) is not int or not 1 <= alert["time_window_seconds"] <= 86_400:
         raise AdditionalV2ContractError("Alert time window is invalid")
@@ -108,10 +108,10 @@ def validate_v2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             and alert["churned_session_count"] < alert["minimum_sessions"]):
         raise AdditionalV2ContractError("Session churn count must meet its configured threshold")
     for key in ("actor_username",):
-        if key in alert and alert[key] not in VALID_USERNAMES:
+        if key in alert and (not isinstance(alert[key], str) or alert[key] not in VALID_USERNAMES):
             raise AdditionalV2ContractError("Alert actor is invalid")
     for key in ("role_before", "role_after", "role_requested", "actor_role"):
-        if key in alert and alert[key] not in {"student", "staff", "support", "administrator"}:
+        if key in alert and (not isinstance(alert[key], str) or alert[key] not in {"student", "staff", "support", "administrator"}):
             raise AdditionalV2ContractError("Alert role is invalid")
     if "authorization_decision" in alert and alert["authorization_decision"] != "denied":
         raise AdditionalV2ContractError("Alert decision is invalid")
@@ -119,8 +119,8 @@ def validate_v2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise AdditionalV2ContractError("Alert session reference is invalid")
     if "change_ref" in alert and (not isinstance(alert["change_ref"], str) or not _CHANGE_REF.fullmatch(alert["change_ref"])):
         raise AdditionalV2ContractError("Alert change reference is invalid")
-    if "resource_class" in alert and alert["resource_class"] not in {"profile", "enrolment", "results", "finance", "admin_console"}:
+    if "resource_class" in alert and (not isinstance(alert["resource_class"], str) or alert["resource_class"] not in {"profile", "enrolment", "results", "finance", "admin_console"}):
         raise AdditionalV2ContractError("Alert resource class is invalid")
-    if "action_code" in alert and alert["action_code"] not in {"role_assignment", "permission_update", "account_unlock", "configuration_read"}:
+    if "action_code" in alert and (not isinstance(alert["action_code"], str) or alert["action_code"] not in {"role_assignment", "permission_update", "account_unlock", "configuration_read"}):
         raise AdditionalV2ContractError("Alert action code is invalid")
     return dict(alert)
