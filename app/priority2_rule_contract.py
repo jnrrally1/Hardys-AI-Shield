@@ -26,6 +26,9 @@ _RULES = {
     "WEB-010": ("malformed_request_anomaly", "medium", {"request_ref", "endpoint_class", "request_shape", "response_class"}),
     "API-001": ("excessive_api_requests", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "minimum_count"}),
     "API-002": ("api_endpoint_enumeration", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "distinct_endpoint_count", "endpoint_classes", "minimum_endpoints"}),
+    "API-003": ("api_authorization_denial_burst", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "minimum_count"}),
+    "API-004": ("synthetic_token_reference_reuse", "medium", {"request_ref", "endpoint_class", "token_ref", "distinct_username_count", "distinct_source_count", "minimum_distinct_usernames", "minimum_distinct_sources", "usernames", "simulated_source_ids"}),
+    "API-005": ("api_role_privilege_violation", "medium", {"request_ref", "endpoint_class", "actor_role", "target_username", "authorization_decision", "policy_version"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -54,7 +57,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    aggregate_rules = {"API-001", "API-002"}
+    aggregate_rules = {"API-001", "API-002", "API-003", "API-004"}
     refs = alert["related_event_ids"]
     if not isinstance(refs, list) or not refs:
         raise Priority2ContractError("Priority 2 event references are invalid")
@@ -70,12 +73,37 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             raise Priority2ContractError("Priority 2 aggregate window is invalid")
         if not isinstance(alert["simulated_source_id"], str) or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
             raise Priority2ContractError("Priority 2 simulated source is invalid")
-        if rule_id == "API-001":
+        if rule_id in {"API-001", "API-003"}:
             if (type(alert["minimum_count"]) is not int
                     or not 2 <= alert["minimum_count"] <= 10_000
                     or alert["count"] < alert["minimum_count"]):
                 raise Priority2ContractError("API request threshold metadata is invalid")
-        else:
+        elif rule_id == "API-004":
+            usernames = alert["usernames"]
+            sources = alert["simulated_source_ids"]
+            if (not isinstance(alert["token_ref"], str)
+                    or not re.fullmatch(r"SIMTOKEN-[a-z0-9]{8,32}", alert["token_ref"])
+                    or type(alert["minimum_distinct_usernames"]) is not int
+                    or not 2 <= alert["minimum_distinct_usernames"] <= 5
+                    or type(alert["minimum_distinct_sources"]) is not int
+                    or not 2 <= alert["minimum_distinct_sources"] <= 3
+                    or not isinstance(usernames, list)
+                    or any(not isinstance(value, str) or value not in VALID_USERNAMES for value in usernames)
+                    or len(usernames) != len(set(usernames))
+                    or usernames != sorted(usernames)
+                    or not isinstance(sources, list)
+                    or any(not isinstance(value, str) or value not in VALID_SIMULATED_SOURCE_IDS for value in sources)
+                    or len(sources) != len(set(sources))
+                    or sources != sorted(sources)
+                    or type(alert["distinct_username_count"]) is not int
+                    or alert["distinct_username_count"] != len(usernames)
+                    or type(alert["distinct_source_count"]) is not int
+                    or alert["distinct_source_count"] != len(sources)
+                    or alert["username"] != (usernames[0] if usernames else None)
+                    or (len(usernames) < alert["minimum_distinct_usernames"]
+                        and len(sources) < alert["minimum_distinct_sources"])):
+                raise Priority2ContractError("Synthetic token-reference reuse metadata is invalid")
+        elif rule_id == "API-002":
             endpoints = alert["endpoint_classes"]
             allowed_endpoints = {
                 "profile_read", "enrolment_read", "results_read", "finance_read",
@@ -166,7 +194,22 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             or alert["response_class"] in {"unexpected", "unexpected_shape"}
         )):
             raise Priority2ContractError("Malformed request classification is invalid")
-    elif rule_id in aggregate_rules:
-        if rule_id == "API-001" and alert["count"] < alert["minimum_count"]:
-            raise Priority2ContractError("API request count is below its threshold")
+    elif rule_id == "API-005":
+        role_policy = {
+            "student": {"profile_read", "enrolment_read", "results_read"},
+            "staff": {"profile_read", "enrolment_read", "results_read", "finance_read"},
+            "support": {"profile_read", "enrolment_read", "account_update"},
+            "administrator": {
+                "profile_read", "enrolment_read", "results_read", "finance_read",
+                "account_update", "admin_role", "data_export",
+            },
+        }
+        if (alert["actor_role"] not in role_policy
+                or not isinstance(alert["target_username"], str)
+                or alert["target_username"] not in VALID_USERNAMES
+                or alert["authorization_decision"] not in {"allowed", "denied"}
+                or type(alert["policy_version"]) is not int
+                or alert["policy_version"] != 1
+                or alert["endpoint_class"] in role_policy.get(alert["actor_role"], set())):
+            raise Priority2ContractError("Synthetic API role-policy mismatch metadata is invalid")
     return dict(alert)
