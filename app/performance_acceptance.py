@@ -21,23 +21,20 @@ def _coverage(report: dict[str, Any], label: str, operations: tuple[str, ...]) -
         records[key] = item
     for workload in WORKLOAD_KINDS:
         for operation in operations:
-            prior = None
+            cutoff_seen = False
             for size in EXPECTED_SIZES:
                 key = (workload, size, operation)
                 item = records.get(key)
                 if item is None:
                     findings.append(f"{label}: missing required record {key}")
-                    prior = None
                     continue
                 status = item.get("status")
                 if status == "not_measured_cutoff":
-                    if prior != "cutoff_exceeded":
+                    if not cutoff_seen:
                         findings.append(f"{label}: skipped size lacks earlier cutoff {key}")
-                    prior = status
                     continue
                 if status not in {"measured", "cutoff_exceeded"}:
                     findings.append(f"{label}: unsupported status {key}")
-                    prior = status
                     continue
                 samples = item.get("raw_samples_ns")
                 requested, completed = item.get("requested_repetitions", 0), item.get("completed_repetitions", 0)
@@ -47,7 +44,8 @@ def _coverage(report: dict[str, Any], label: str, operations: tuple[str, ...]) -
                     findings.append(f"{label}: raw sample/repetition contract failed {key}")
                 if status == "measured" and completed < requested:
                     findings.append(f"{label}: incomplete measurement without cutoff {key}")
-                prior = status
+                if status == "cutoff_exceeded":
+                    cutoff_seen = True
     return findings
 
 def evaluate_stage75_acceptance(detector: dict[str, Any], evidence: dict[str, Any],
@@ -74,8 +72,6 @@ def evaluate_stage75_acceptance(detector: dict[str, Any], evidence: dict[str, An
     else:
         if analysis.get("analysis_version") != 1 or analysis.get("synthetic_only") is not True:
             findings.append("Analysis report version or synthetic-only declaration is invalid")
-        if analysis.get("environment_comparison", {}).get("directly_comparable") is not True:
-            findings.append("Detector and evidence reports are not directly comparable")
         inputs = analysis.get("inputs", {})
         if inputs.get("detector_git_commit") != detector["environment"].get("git_commit"):
             findings.append("Analysis report detector revision does not match")
@@ -83,6 +79,8 @@ def evaluate_stage75_acceptance(detector: dict[str, Any], evidence: dict[str, An
             findings.append("Analysis report evidence revision does not match")
         if len(analysis.get("operation_summaries", [])) != len(detector["records"]) + len(evidence["records"]):
             findings.append("Analysis report does not account for every benchmark record")
+    if analysis.get("environment_comparison", {}).get("directly_comparable") is not True:
+        findings.append("Detector and evidence reports are not directly comparable by environment/revision")
     return {
         "acceptance_version": 1, "synthetic_only": True,
         "status": "accepted" if not findings else "blocked",
@@ -96,7 +94,7 @@ def evaluate_stage75_acceptance(detector: dict[str, Any], evidence: dict[str, An
         "analysis": analysis, "findings": findings,
         "limitations": [
             "This gate validates saved synthetic reports; it does not execute benchmark runners.",
-            "Skipped sizes require a prior cutoff for the same operation.",
+            "Skipped sizes require an earlier cutoff for the same operation.",
             "Green CI validates code/tests, not local performance measurements.",
             "No production capacity or real-world UG/iEnabler effectiveness is claimed.",
         ],
