@@ -24,7 +24,7 @@ FEATURE_CODES = frozenset({
 })
 
 _INPUT_FIELDS = frozenset({
-    "event_id", "username", "simulated_source_id", "timestamp", "request_ref",
+    "event_id", "username", "simulated_source_id", "timestamp", "simulated", "request_ref",
     "endpoint_class", "http_method", "path_class", "origin_class",
     "csrf_decision", "request_shape", "response_class", "feature_codes",
 })
@@ -49,8 +49,8 @@ def classify_synthetic_request(record: Any) -> dict[str, Any]:
         raise RequestClassificationError(
             "Request feature fields do not match the sanitized classifier contract"
         )
-    if record.get("simulated") is False:
-        raise RequestClassificationError("Only synthetic records are accepted")
+    if record.get("simulated") is not True:
+        raise RequestClassificationError("Only explicitly synthetic records are accepted")
     features = record["feature_codes"]
     if (not isinstance(features, list)
             or any(not isinstance(code, str) or code not in FEATURE_CODES
