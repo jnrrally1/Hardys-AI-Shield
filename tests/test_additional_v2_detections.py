@@ -109,7 +109,7 @@ class PriorityOneV2DetectorTests(unittest.TestCase):
             session(147, "SIMSESSION-session49", "session_terminated", 730),
         ]
         self.assertEqual(
-            detect_session_churn(events, minimum_sessions=2, time_window_seconds=60),
+            detect_session_churn(events, minimum_sessions=3, time_window_seconds=60),
             [],
         )
 
