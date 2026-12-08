@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app.evidence_store as evidence_store
+import app.detection_batches as detection_batches
 from app.detection_batches import (
     BatchStoreError,
     create_fresh_batch_database,
@@ -93,6 +94,56 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
         restored = get_detection_batch(self.batch_db, self.batch_id)
         self.assertEqual(restored["event_count"], 1)
         self.assertEqual(restored["alert_count"], 0)
+
+    def test_injected_membership_failure_rolls_back_schema_v3_batch(self):
+        database = self.root / "batch-rollback-v3.sqlite"
+        create_fresh_batch_database(database)
+        batch_id = str(uuid.uuid4())
+        original_connection = detection_batches._batch_connection
+
+        def connect_with_failure_trigger(path, *, read_only=False):
+            connection = original_connection(path, read_only=read_only)
+            if not read_only:
+                connection.execute("""
+                    CREATE TEMP TRIGGER inject_batch_membership_failure
+                    BEFORE INSERT ON detection_batch_events
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected test failure');
+                    END
+                """)
+            return connection
+
+        with patch(
+            "app.detection_batches._batch_connection",
+            side_effect=connect_with_failure_trigger,
+        ):
+            with self.assertRaises(BatchStoreError):
+                persist_detection_batch(
+                    database, batch_id, self.events, [],
+                    created_at="2026-01-15T09:01:00Z",
+                )
+
+        with sqlite3.connect(database) as connection:
+            for table in (
+                "detection_batches",
+                "security_events",
+                "detection_batch_events",
+                "alerts",
+                "alert_events",
+                "detection_batch_alerts",
+            ):
+                count = connection.execute(
+                    f"SELECT count(*) FROM {table}"
+                ).fetchone()[0]
+                self.assertEqual(count, 0, table)
+
+        # The failed transaction leaves the fresh store usable.
+        recovered = persist_detection_batch(
+            database, str(uuid.uuid4()), [], [],
+            created_at="2026-01-15T09:02:00Z",
+        )
+        self.assertEqual(recovered["state"], "finalized")
+        self.assertEqual(recovered["event_count"], 0)
 
     def test_schema_v2_v3_v4_stores_remain_isolated_and_unmodified(self):
         dashboard_v2 = self.root / "dashboard-v2.sqlite"
