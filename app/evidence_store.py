@@ -348,8 +348,37 @@ def verify_persisted_evidence_set(
         if row is None:
             return {"status": "unverifiable", "reason": "evidence_set_not_found",
                     "authenticity_status": "unavailable", "provenance_status": "not_established"}
+        if len(row["canonical_envelope"].encode("utf-8")) > _MAX_ENVELOPE_BYTES:
+            return {"status": "unverifiable", "reason": "stored_envelope_exceeds_limit",
+                    "authenticity_status": "unavailable"}
         envelope = json.loads(row["canonical_envelope"])
-        if not isinstance(envelope, dict) or _envelope_digest(envelope) != row["evidence_digest"] or row["evidence_digest"] != evidence_set_id:
+        required = {"contract", "decision", "batch_binding", "event_snapshot",
+                    "configuration_binding", "baseline_binding", "evidence_records",
+                    "evidence_digest"}
+        if (not isinstance(envelope, dict) or set(envelope) != required
+                or envelope["contract"] != {
+                    "evidence_envelope_version": EVIDENCE_ENVELOPE_VERSION,
+                    "evidence_canonicalization_version": EVIDENCE_CANONICALIZATION_VERSION,
+                    "detector_version": DETECTOR_VERSION,
+                }
+                or not isinstance(envelope["evidence_records"], list)
+                or len(envelope["evidence_records"]) > _MAX_EVIDENCE_RECORDS
+                or not isinstance(envelope["event_snapshot"], dict)
+                or set(envelope["event_snapshot"]) != {"event_count", "events"}
+                or not isinstance(envelope["event_snapshot"]["events"], list)
+                or len(envelope["event_snapshot"]["events"]) > _MAX_EVENTS
+                or not isinstance(envelope["configuration_binding"], dict)
+                or set(envelope["configuration_binding"]) != {
+                    "canonicalization_version", "snapshot_id", "digest", "configuration"}
+                or envelope["configuration_binding"]["canonicalization_version"] != CONFIG_CANONICALIZATION_VERSION
+                or envelope["baseline_binding"] is None
+                or not isinstance(envelope["baseline_binding"], dict)
+                or set(envelope["baseline_binding"]) != {
+                    "canonicalization_version", "snapshot_id", "digest", "baseline"}
+                or envelope["baseline_binding"]["canonicalization_version"] != BASELINE_CANONICALIZATION_VERSION):
+            return {"status": "unverifiable", "reason": "unsupported_or_malformed_v2_envelope",
+                    "authenticity_status": "unavailable"}
+        if _envelope_digest(envelope) != row["evidence_digest"] or row["evidence_digest"] != evidence_set_id:
             return {"status": "invalid", "reason": "evidence_digest_mismatch",
                     "evidence_integrity_status": "mismatch", "authenticity_status": "unavailable"}
         batch = envelope["batch_binding"]
