@@ -58,6 +58,24 @@ class AdditionalRuleContractTests(unittest.TestCase):
         }
         self.assertEqual(validate_additional_alert("AUTH-004", alert), alert)
 
+    def test_alert_rejects_unhashable_account_value(self):
+        alert = {
+            "rule_id": "ACCOUNT-004",
+            "rule": "recovery_request_then_login",
+            "username": ["fictional_user_01"],
+            "count": 2,
+            "related_event_ids": [
+                "SIM-00000000000000000000000000000001-0001",
+                "SIM-00000000000000000000000000000002-0001",
+            ],
+            "detection_timestamp": "2026-04-01T09:05:01Z",
+            "time_window_seconds": 1800,
+            "severity": "low",
+            "message": "Synthetic sequence observed.",
+        }
+        with self.assertRaises(AdditionalRuleContractError):
+            validate_additional_alert("ACCOUNT-004", alert)
+
     def test_alert_rejects_rule_severity_account_and_reference_mismatches(self):
         base = {
             "rule_id": "ACCOUNT-004",
