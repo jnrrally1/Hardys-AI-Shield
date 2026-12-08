@@ -45,7 +45,7 @@ class CanonicalBatchSerializationTests(unittest.TestCase):
             b'"event_type":"login_failed","simulated":true,"simulated_source_id":"sim_src_01",'
             b'"timestamp":"2026-01-15T09:00:00Z","username":"fictional_user_01"}]}'
         )
-        actual = canonical_batch_bytes(BATCH_ID, [event(1)])
+        actual = canonical_batch_bytes(BATCH_ID, [event(1, event_id="SIM-" + "1" * 32 + "-0000")])
         self.assertEqual(actual, expected)
         self.assertEqual(
             hashlib.sha256(actual).hexdigest(),
