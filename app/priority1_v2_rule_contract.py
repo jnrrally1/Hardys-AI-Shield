@@ -19,9 +19,9 @@ _RULE_FIELDS = {
     "PRIV-003": {"rule_id", "username", "actor_role", "action_code", "baseline_version",
         "count", "related_event_ids", "detection_timestamp", "severity", "message"},
 }
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
-_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\\Z")
-_REFERENCE = re.compile(r"SIMREF-[a-z0-9]{8,32}\\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
+_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\Z")
+_REFERENCE = re.compile(r"SIMREF-[a-z0-9]{8,32}\Z")
 
 
 def validate_priority1_v2_alert(alert):
