@@ -34,6 +34,9 @@ _MESSAGES = {
     "DATA-005": "A fictional account performed repeated allowed synthetic export operations within the configured window.",
     "DATA-006": "A synthetic data modification was explicitly denied by the recorded authorization decision; this indicates an attempted unauthorized change, not a successful modification.",
     "DATA-007": "A fictional account performed repeated allowed synthetic delete operations within the configured window.",
+    "DATA-008": "An allowed synthetic data read or download was explicitly classified outside its supplied fictional time baseline; this is a review indicator, not proof of misuse.",
+    "DATA-009": "A fictional account accessed a synthetic record assigned to a different fictional account; this does not establish unauthorized disclosure.",
+    "DATA-010": "A synthetic data access and allowed export shared a flow reference within the configured correlation window; this is not proof of exfiltration.",
 }
 
 
@@ -877,5 +880,101 @@ def detect_data_deletion_anomalies(
             "operation_ref": representative["operation_ref"],
             "record_category": category, "simulated_source_id": source,
             "minimum_count": minimum_deletions,
+        })
+    return alerts
+
+
+
+def detect_unusual_data_access_timing(events: Any) -> list[dict[str, Any]]:
+    """DATA-008: flag allowed synthetic reads/downloads explicitly outside a supplied baseline."""
+    batch = normalize_v3_events(events)
+    alerts = []
+    for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_timing_observed"
+                and event["operation_type"] in {"read", "download"}
+                and event["authorization_decision"] == "allowed"
+                and event["access_time_profile"] == "outside_baseline"):
+            alerts.append({
+                "rule_id": "DATA-008", "rule": RULES["DATA-008"]["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": RULES["DATA-008"]["severity"], "message": _MESSAGES["DATA-008"],
+                "operation_ref": event["operation_ref"], "record_category": event["record_category"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+                "access_time_profile": event["access_time_profile"],
+                "time_baseline_ref": event["time_baseline_ref"],
+            })
+    return alerts
+
+
+def detect_cross_account_data_access(events: Any) -> list[dict[str, Any]]:
+    """DATA-009: flag allowed synthetic reads where record owner differs from actor."""
+    batch = normalize_v3_events(events)
+    alerts = []
+    for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "read"
+                and event["authorization_decision"] == "allowed"
+                and event["owner_username"] != event["username"]):
+            alerts.append({
+                "rule_id": "DATA-009", "rule": RULES["DATA-009"]["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": RULES["DATA-009"]["severity"], "message": _MESSAGES["DATA-009"],
+                "operation_ref": event["operation_ref"], "record_category": event["record_category"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+            })
+    return alerts
+
+
+def detect_data_access_export_sequences(
+    events: Any, time_window_seconds: int = 600,
+) -> list[dict[str, Any]]:
+    """DATA-010: correlate allowed read access with a later allowed export on the same synthetic flow."""
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 600")
+    batch = normalize_v3_events(events)
+    reads = [
+        event for event in batch
+        if event["event_type"] == "data_access_observed"
+        and event["operation_type"] == "read"
+        and event["authorization_decision"] == "allowed"
+    ]
+    exports = [
+        event for event in batch
+        if event["event_type"] == "data_export_observed"
+        and event["authorization_decision"] == "allowed"
+    ]
+    alerts = []
+    for export in sorted(exports, key=lambda item: (item["timestamp"], item["event_id"])):
+        export_time = datetime.strptime(export["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+        matches = []
+        for read in reads:
+            read_time = datetime.strptime(read["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+            if (read["username"] == export["username"]
+                    and read["simulated_source_id"] == export["simulated_source_id"]
+                    and read["data_flow_ref"] == export["data_flow_ref"]
+                    and read["record_category"] == export["record_category"]
+                    and read["owner_username"] == export["owner_username"]
+                    and 0 <= (export_time - read_time).total_seconds() <= time_window_seconds):
+                matches.append(read)
+        if not matches:
+            continue
+        read = max(matches, key=lambda item: (item["timestamp"], item["event_id"]))
+        elapsed = int((export_time - datetime.strptime(read["timestamp"], "%Y-%m-%dT%H:%M:%SZ")).total_seconds())
+        alerts.append({
+            "rule_id": "DATA-010", "rule": RULES["DATA-010"]["name"],
+            "username": export["username"], "count": 2,
+            "related_event_ids": [read["event_id"], export["event_id"]],
+            "detection_timestamp": export["timestamp"],
+            "time_window_seconds": max(1, elapsed),
+            "severity": RULES["DATA-010"]["severity"], "message": _MESSAGES["DATA-010"],
+            "operation_ref": export["operation_ref"], "record_category": export["record_category"],
+            "simulated_source_id": export["simulated_source_id"],
+            "data_flow_ref": export["data_flow_ref"], "export_ref": export["export_ref"],
         })
     return alerts
