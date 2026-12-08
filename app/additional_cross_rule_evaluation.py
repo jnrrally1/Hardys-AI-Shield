@@ -14,7 +14,6 @@ from app.additional_evaluation import (
 from app.log_parser import normalize_events
 from app.event_contract_v2 import normalize_v2_events
 from app.additional_rule_contract import RULES as V1_CONTRACT_RULES
-from app.additional_v2_contract import RULES as V2_CONTRACT_RULES
 from app.additional_evidence_verifier import verify_additional_alerts
 from app.additional_v2_evidence_verifier import verify_additional_v2_alerts
 
@@ -46,8 +45,12 @@ def _dispatch_v2(events: Any, baseline: Any) -> list[dict[str, Any]]:
             found = detector(batch)
         alerts.extend(found)
     configuration = {
-        rule_id: {field: spec[0] for field, spec in contract["config"].items()}
-        for rule_id, contract in V2_CONTRACT_RULES.items()
+        "SESSION-001": {"maximum_active_sessions": 2},
+        "SESSION-002": {},
+        "SESSION-003": {"minimum_sessions": 3, "time_window_seconds": 60},
+        "PRIV-001": {},
+        "PRIV-002": {},
+        "PRIV-003": {},
     }
     replay = verify_additional_v2_alerts(batch, configuration, baseline, alerts)
     return sorted(replay["verified_alerts"], key=lambda a: (a["rule_id"], a["detection_timestamp"], tuple(a["related_event_ids"])))
