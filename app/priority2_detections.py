@@ -12,6 +12,9 @@ _MESSAGES = {
     "WEB-004": "A synthetic web request carried a preclassified path-traversal indicator; this is not proof of file access.",
     "WEB-005": "A synthetic web request carried a preclassified file-inclusion indicator; this is not proof of file inclusion.",
     "WEB-006": "A synthetic web request carried a preclassified command-injection indicator; this is not proof of command execution.",
+    "WEB-007": "A synthetic web request was classified as using an unusual or nonexistent path category; this may be a probing indicator, not proof of enumeration.",
+    "WEB-008": "A synthetic web request targeted an endpoint category classified as restricted; this does not establish successful access.",
+    "WEB-009": "A synthetic web request used a method outside the documented synthetic endpoint-method policy.",
 }
 
 
@@ -99,4 +102,58 @@ def detect_command_injection_indicators(events: Any) -> list[dict[str, Any]]:
         for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
         if event["event_type"] == "web_request_observed"
         and "command_injection" in event["pattern_codes"]
+    ]
+
+
+
+_METHOD_POLICY_V1 = {
+    "home": frozenset({"GET", "HEAD"}),
+    "login": frozenset({"GET", "POST"}),
+    "account": frozenset({"GET", "POST", "PATCH"}),
+    "enrolment": frozenset({"GET", "POST"}),
+    "results": frozenset({"GET"}),
+    "finance": frozenset({"GET", "POST"}),
+    "admin_console": frozenset({"GET", "POST", "PATCH"}),
+    "upload": frozenset({"POST"}),
+    "download": frozenset({"GET"}),
+}
+_RESTRICTED_ENDPOINTS = frozenset({"admin_console", "finance", "upload", "download"})
+
+
+def detect_directory_enumeration_indicators(events: Any) -> list[dict[str, Any]]:
+    """WEB-007: one advisory finding for an unusual/nonexistent path classification."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert("WEB-007", event, path_class=event["path_class"])
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "web_request_observed"
+        and event["path_class"] in {"unusual", "nonexistent"}
+    ]
+
+
+def detect_sensitive_endpoint_probing(events: Any) -> list[dict[str, Any]]:
+    """WEB-008: one advisory finding for a restricted sensitive endpoint classification."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert("WEB-008", event, path_class="restricted")
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "web_request_observed"
+        and event["path_class"] == "restricted"
+        and event["endpoint_class"] in _RESTRICTED_ENDPOINTS
+    ]
+
+
+def detect_suspicious_http_method_usage(events: Any) -> list[dict[str, Any]]:
+    """WEB-009: compare a synthetic request method with the version-1 endpoint policy."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert(
+            "WEB-009", event,
+            http_method=event["http_method"],
+            method_policy_version=1,
+        )
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "web_request_observed"
+        and event["endpoint_class"] in _METHOD_POLICY_V1
+        and event["http_method"] not in _METHOD_POLICY_V1[event["endpoint_class"]]
     ]
