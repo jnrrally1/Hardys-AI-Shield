@@ -29,6 +29,9 @@ _MESSAGES = {
     "API-006": "An API request carried an unexpected or malformed synthetic parameter-profile classification; no parameter values are retained.",
     "API-007": "An API request produced a server-error or unexpected response classification.",
     "API-008": "One simulated source accessed multiple distinct fictional target accounts within the configured window.",
+    "API-009": "A fictional API client received repeated explicit rate-limit decisions within the configured window.",
+    "API-010": "An API request was authorized despite a missing or invalid authentication classification; this is an inconsistency indicator, not proof of bypass.",
+    "DATA-001": "A fictional account read an unusually large synthetic record volume in one data category within the configured window.",
 }
 
 
@@ -352,6 +355,102 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "simulated_source_id": source,
                     "distinct_target_count": len(targets),
                     "target_usernames": targets, "minimum_targets": 3,
+                })
+    # API-009: explicit limited outcomes grouped by fictional account and source.
+    limited_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed" and event["rate_limit_decision"] == "limited":
+            limited_groups.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    for (username, source), members in sorted(limited_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            candidates.append((len(selected), endpoint, selected))
+        if candidates:
+            count, endpoint, selected = min(
+                candidates,
+                key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])),
+            )
+            if count >= 5:
+                representative = selected[-1]
+                spec = RULES["API-009"]
+                expected.append({
+                    "rule_id": "API-009", "rule": spec["name"], "username": username,
+                    "count": count, "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["API-009"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "simulated_source_id": source, "minimum_count": 5,
+                })
+
+    # API-010: authorization must not be allowed when authentication is missing or invalid.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "api_request_observed"
+                and event["authentication_decision"] in {"missing", "invalid"}
+                and event["authorization_decision"] == "allowed"):
+            spec = RULES["API-010"]
+            expected.append({
+                "rule_id": "API-010", "rule": spec["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["API-010"],
+                "request_ref": event["request_ref"],
+                "endpoint_class": event["endpoint_class"],
+                "authentication_decision": event["authentication_decision"],
+                "authorization_decision": event["authorization_decision"],
+            })
+
+    # DATA-001: independent replay of record-count totals for allowed reads.
+    data_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "read"
+                and event["authorization_decision"] == "allowed"):
+            data_groups.setdefault(
+                (event["username"], event["simulated_source_id"], event["record_category"]), []
+            ).append(event)
+    for (username, source, category), members in sorted(data_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            total = sum(item["record_count"] for item in selected)
+            candidates.append((total, len(selected), endpoint, selected))
+        if candidates:
+            total, _, endpoint, selected = min(
+                candidates,
+                key=lambda item: (
+                    -item[0], -item[1], item[2],
+                    tuple(row["event_id"] for row in item[3]),
+                ),
+            )
+            if total >= 1000:
+                representative = selected[-1]
+                spec = RULES["DATA-001"]
+                expected.append({
+                    "rule_id": "DATA-001", "rule": spec["name"],
+                    "username": username, "count": len(selected),
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["DATA-001"],
+                    "operation_ref": representative["operation_ref"],
+                    "record_category": category, "simulated_source_id": source,
+                    "record_count_total": total, "minimum_record_count": 1000,
                 })
     return expected
 
