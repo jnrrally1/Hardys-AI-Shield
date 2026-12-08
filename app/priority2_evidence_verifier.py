@@ -1,4 +1,4 @@
-"""Independent replay verifier for Priority 2 WEB-001 through WEB-006."""
+"""Independent replay verifier for Priority 2 WEB-001 through WEB-009."""
 
 import json
 from typing import Any
@@ -16,6 +16,9 @@ _MESSAGES = {
     "WEB-004": "A synthetic web request carried a preclassified path-traversal indicator; this is not proof of file access.",
     "WEB-005": "A synthetic web request carried a preclassified file-inclusion indicator; this is not proof of file inclusion.",
     "WEB-006": "A synthetic web request carried a preclassified command-injection indicator; this is not proof of command execution.",
+    "WEB-007": "A synthetic web request was classified as using an unusual or nonexistent path category; this may be a probing indicator, not proof of enumeration.",
+    "WEB-008": "A synthetic web request targeted an endpoint category classified as restricted; this does not establish successful access.",
+    "WEB-009": "A synthetic web request used a method outside the documented synthetic endpoint-method policy.",
 }
 
 
@@ -39,6 +42,24 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             matches.append(("WEB-005", {"pattern_code": "file_inclusion"}))
         if "command_injection" in event["pattern_codes"]:
             matches.append(("WEB-006", {"pattern_code": "command_injection"}))
+        if event["path_class"] in {"unusual", "nonexistent"}:
+            matches.append(("WEB-007", {"path_class": event["path_class"]}))
+        if event["path_class"] == "restricted" and event["endpoint_class"] in {
+            "admin_console", "finance", "upload", "download",
+        }:
+            matches.append(("WEB-008", {"path_class": "restricted"}))
+        method_policy = {
+            "home": {"GET", "HEAD"}, "login": {"GET", "POST"},
+            "account": {"GET", "POST", "PATCH"}, "enrolment": {"GET", "POST"},
+            "results": {"GET"}, "finance": {"GET", "POST"},
+            "admin_console": {"GET", "POST", "PATCH"},
+            "upload": {"POST"}, "download": {"GET"},
+        }
+        if (event["endpoint_class"] in method_policy
+                and event["http_method"] not in method_policy[event["endpoint_class"]]):
+            matches.append(("WEB-009", {
+                "http_method": event["http_method"], "method_policy_version": 1,
+            }))
         if event["origin_class"] in {"cross_site", "missing"} and event["csrf_decision"] in {"failed", "missing"}:
             matches.append(("WEB-003", {
                 "origin_class": event["origin_class"],
