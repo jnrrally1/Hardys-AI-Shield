@@ -29,6 +29,11 @@ EVENT_FIELDS = {
         "operation_ref", "data_flow_ref", "export_ref", "record_category",
         "record_count", "owner_username", "authorization_decision", "export_format",
     }),
+    "data_access_timing_observed": frozenset({
+        "operation_ref", "data_flow_ref", "operation_type", "record_category",
+        "record_count", "owner_username", "authorization_decision", "sensitivity",
+        "access_time_profile", "time_baseline_ref",
+    }),
 }
 WEB_ENDPOINTS = frozenset({
     "home", "login", "account", "enrolment", "results", "finance",
@@ -134,6 +139,20 @@ def normalize_v3_event(event: Any) -> dict[str, Any]:
             raise ValueError("Record owner must be a documented fictional account")
         _choice(event, "authorization_decision", frozenset({"allowed", "denied"}))
         _choice(event, "sensitivity", frozenset({"normal", "sensitive", "restricted"}))
+
+    elif kind == "data_access_timing_observed":
+        _reference(event["operation_ref"], _REFERENCE, "Operation reference is invalid")
+        _reference(event["data_flow_ref"], _REFERENCE, "Data-flow reference is invalid")
+        _choice(event, "operation_type", frozenset({"read", "download"}))
+        _choice(event, "record_category", RECORD_CATEGORIES)
+        if type(event["record_count"]) is not int or not 0 <= event["record_count"] <= 10_000:
+            raise ValueError("Synthetic record count is invalid")
+        if not isinstance(event["owner_username"], str) or event["owner_username"] not in VALID_USERNAMES:
+            raise ValueError("Record owner must be a documented fictional account")
+        _choice(event, "authorization_decision", frozenset({"allowed", "denied"}))
+        _choice(event, "sensitivity", frozenset({"normal", "sensitive", "restricted"}))
+        _choice(event, "access_time_profile", frozenset({"within_baseline", "outside_baseline"}))
+        _reference(event["time_baseline_ref"], _REFERENCE, "Time-baseline reference is invalid")
 
     else:
         _reference(event["operation_ref"], _REFERENCE, "Operation reference is invalid")
