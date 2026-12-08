@@ -169,3 +169,171 @@ def detect_priority3_infrastructure_rules(events: Any):
     )
     return sorted(alerts, key=lambda a: (a["rule_id"], a["detection_timestamp"],
                                          a.get("service_ref", ""), tuple(a["related_event_ids"])))
+
+
+def detect_elevated_service_latency(events: Any, threshold_ms: int = 2000,
+                                    minimum_observations: int = 5,
+                                    time_window_seconds: int = 300):
+    """AVAIL-001: repeated latency observations above a supplied threshold."""
+    _positive_int(threshold_ms, "threshold_ms", 600000)
+    _positive_int(minimum_observations, "minimum_observations", 1000)
+    if minimum_observations < 2:
+        raise ValueError("minimum_observations must be at least 2")
+    _positive_int(time_window_seconds, "time_window_seconds")
+    batch = normalize_v4_events(events)
+    by_service = {}
+    for e in _ordered(batch, {"service_latency_observed"}):
+        if e["latency_ms"] > threshold_ms:
+            by_service.setdefault(e["service_ref"], []).append(e)
+    alerts = []
+    for service_ref, rows in sorted(by_service.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= time_window_seconds]
+            if len(members) >= minimum_observations:
+                alerts.append({
+                    "rule_id": "AVAIL-001", "service_ref": service_ref,
+                    "count": len(members), "threshold_ms": threshold_ms,
+                    "minimum_observations": minimum_observations,
+                    "time_window_seconds": time_window_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "medium",
+                    "message": "Repeated fictional service latency observations exceeded the configured threshold.",
+                })
+                break
+    return alerts
+
+
+def detect_error_rate_spike(events: Any, minimum_requests: int = 20,
+                            minimum_error_ratio: float = 0.20,
+                            time_window_seconds: int = 300):
+    """AVAIL-002: aggregate synthetic failed/total request ratio."""
+    _positive_int(minimum_requests, "minimum_requests", 1_000_000)
+    if type(minimum_error_ratio) not in (int, float) or not 0 < minimum_error_ratio <= 1:
+        raise ValueError("minimum_error_ratio must be between 0 and 1")
+    _positive_int(time_window_seconds, "time_window_seconds")
+    batch = normalize_v4_events(events)
+    by_service = {}
+    for e in _ordered(batch, {"request_outcome_observed"}):
+        by_service.setdefault(e["service_ref"], []).append(e)
+    alerts = []
+    for service_ref, rows in sorted(by_service.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= time_window_seconds]
+            total = sum(e["total_requests"] for e in members)
+            failed = sum(e["failed_requests"] for e in members)
+            if total >= minimum_requests and failed / total >= minimum_error_ratio:
+                alerts.append({
+                    "rule_id": "AVAIL-002", "service_ref": service_ref,
+                    "total_requests": total, "failed_requests": failed,
+                    "error_ratio": failed / total, "minimum_error_ratio": float(minimum_error_ratio),
+                    "time_window_seconds": time_window_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "high",
+                    "message": "The synthetic service request failure ratio exceeded the configured threshold.",
+                })
+                break
+    return alerts
+
+
+def detect_queue_backlog_growth(events: Any, threshold_depth: int = 1000,
+                                minimum_duration_seconds: int = 300):
+    """AVAIL-003: queue depth remains above a configured bound over time."""
+    _positive_int(threshold_depth, "threshold_depth", 10_000_000)
+    _positive_int(minimum_duration_seconds, "minimum_duration_seconds")
+    batch = normalize_v4_events(events)
+    by_queue = {}
+    for e in _ordered(batch, {"queue_depth_observed"}):
+        if e["queue_depth"] > threshold_depth:
+            by_queue.setdefault((e["service_ref"], e["queue_ref"]), []).append(e)
+    alerts = []
+    for (service_ref, queue_ref), rows in sorted(by_queue.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= minimum_duration_seconds]
+            if len(members) >= 2 and (end_time - _time(members[0]["timestamp"])).total_seconds() >= minimum_duration_seconds:
+                alerts.append({
+                    "rule_id": "AVAIL-003", "service_ref": service_ref, "queue_ref": queue_ref,
+                    "count": len(members), "threshold_depth": threshold_depth,
+                    "minimum_duration_seconds": minimum_duration_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "high",
+                    "message": "Synthetic queue depth remained above the configured threshold for the required duration.",
+                })
+                break
+    return alerts
+
+
+def detect_capacity_saturation(events: Any, threshold_percent: float = 90.0,
+                               minimum_duration_seconds: int = 180):
+    """AVAIL-004: sustained service capacity utilization at or above threshold."""
+    if type(threshold_percent) not in (int, float) or not 1 <= threshold_percent <= 100:
+        raise ValueError("threshold_percent must be between 1 and 100")
+    _positive_int(minimum_duration_seconds, "minimum_duration_seconds")
+    batch = normalize_v4_events(events)
+    by_service = {}
+    for e in _ordered(batch, {"capacity_observed"}):
+        if e["utilization_percent"] >= threshold_percent:
+            by_service.setdefault(e["service_ref"], []).append(e)
+    alerts = []
+    for service_ref, rows in sorted(by_service.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= minimum_duration_seconds]
+            if len(members) >= 2 and (end_time - _time(members[0]["timestamp"])).total_seconds() >= minimum_duration_seconds:
+                alerts.append({
+                    "rule_id": "AVAIL-004", "service_ref": service_ref, "count": len(members),
+                    "threshold_percent": float(threshold_percent),
+                    "minimum_duration_seconds": minimum_duration_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "high",
+                    "message": "Synthetic service capacity remained at or above the configured saturation threshold.",
+                })
+                break
+    return alerts
+
+
+def detect_dependency_availability_cascade(events: Any, minimum_services: int = 3,
+                                           time_window_seconds: int = 300):
+    """AVAIL-005: multiple services unavailable with a shared dependency reference."""
+    _positive_int(minimum_services, "minimum_services", 100)
+    if minimum_services < 2:
+        raise ValueError("minimum_services must be at least 2")
+    _positive_int(time_window_seconds, "time_window_seconds")
+    batch = normalize_v4_events(events)
+    by_dependency = {}
+    for e in _ordered(batch, {"service_availability_observed"}):
+        if e["availability_state"] == "unavailable":
+            by_dependency.setdefault(e["dependency_ref"], []).append(e)
+    alerts = []
+    for dependency_ref, rows in sorted(by_dependency.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= time_window_seconds]
+            services = sorted({e["service_ref"] for e in members})
+            if len(services) >= minimum_services:
+                contributors = [e for e in members if e["service_ref"] in services]
+                alerts.append({
+                    "rule_id": "AVAIL-005", "dependency_ref": dependency_ref,
+                    "distinct_service_count": len(services), "count": len(contributors),
+                    "minimum_services": minimum_services, "time_window_seconds": time_window_seconds,
+                    "related_event_ids": [e["event_id"] for e in contributors],
+                    "detection_timestamp": end["timestamp"], "severity": "high",
+                    "message": "Multiple fictional services became unavailable while sharing the same declared dependency reference.",
+                })
+                break
+    return alerts
+
+
+def detect_priority3_availability_rules(events: Any):
+    """Run AVAIL-001..005 in stable deterministic order."""
+    batch = normalize_v4_events(events)
+    alerts = (
+        detect_elevated_service_latency(batch) + detect_error_rate_spike(batch)
+        + detect_queue_backlog_growth(batch) + detect_capacity_saturation(batch)
+        + detect_dependency_availability_cascade(batch)
+    )
+    return sorted(alerts, key=lambda a: (a["rule_id"], a["detection_timestamp"],
+                                         a.get("service_ref", a.get("dependency_ref", "")),
+                                         tuple(a["related_event_ids"])))
