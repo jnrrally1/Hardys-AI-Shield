@@ -48,12 +48,16 @@ def detect_repeated_failed_logins(
 
     alerts = []
     for username, failures in failures_by_user.items():
-        failures.sort(key=lambda failure: failure[0])
+        failures.sort(key=lambda failure: (failure[0], failure[1]))
         left = 0
         highest_count = 0
         contributing_ids: list[str] = []
         detection_timestamp = ""
         for right, (current, _) in enumerate(failures):
+            # Evaluate only the final event at each timestamp so every event at
+            # the inclusive endpoint is included, independent of event-ID order.
+            if right + 1 < len(failures) and failures[right + 1][0] == current:
+                continue
             while current - failures[left][0] > window:
                 left += 1
             count = right - left + 1
