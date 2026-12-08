@@ -71,7 +71,10 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if (type(alert["time_window_seconds"]) is not int
                 or not 1 <= alert["time_window_seconds"] <= 3600):
             raise Priority2ContractError("Priority 2 aggregate window is invalid")
-        if not isinstance(alert["simulated_source_id"], str) or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
+        if rule_id != "API-004" and (
+            not isinstance(alert["simulated_source_id"], str)
+            or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS
+        ):
             raise Priority2ContractError("Priority 2 simulated source is invalid")
         if rule_id in {"API-001", "API-003"}:
             if (type(alert["minimum_count"]) is not int
