@@ -72,7 +72,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
     if len(refs) != len(set(refs)):
         raise Priority2ContractError("Priority 2 event references must be unique")
     if rule_id in aggregate_rules:
-        if type(alert["count"]) is not int or alert["count"] < 2 or alert["count"] != len(refs):
+        if type(alert["count"]) is not int or alert["count"] < (1 if rule_id == "DATA-001" else 2) or alert["count"] != len(refs):
             raise Priority2ContractError("Priority 2 aggregate count is invalid")
         if (type(alert["time_window_seconds"]) is not int
                 or not 1 <= alert["time_window_seconds"] <= 3600):
@@ -169,18 +169,18 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             raise Priority2ContractError("Priority 2 operation reference is invalid")
         if alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}:
             raise Priority2ContractError("Priority 2 record category is invalid")
-        return dict(alert)
-    if not isinstance(alert["request_ref"], str) or not _REQUEST_REF.fullmatch(alert["request_ref"]):
-        raise Priority2ContractError("Priority 2 request reference is invalid")
-    endpoint_choices = (
-        {"profile_read", "enrolment_read", "results_read", "finance_read",
-         "account_update", "admin_role", "data_export", "unknown"}
-        if rule_id.startswith("API-") else
-        {"home", "login", "account", "enrolment", "results", "finance",
-         "admin_console", "upload", "download", "unknown"}
-    )
-    if not isinstance(alert["endpoint_class"], str) or alert["endpoint_class"] not in endpoint_choices:
-        raise Priority2ContractError("Priority 2 endpoint class is invalid")
+    else:
+        if not isinstance(alert["request_ref"], str) or not _REQUEST_REF.fullmatch(alert["request_ref"]):
+            raise Priority2ContractError("Priority 2 request reference is invalid")
+        endpoint_choices = (
+            {"profile_read", "enrolment_read", "results_read", "finance_read",
+             "account_update", "admin_role", "data_export", "unknown"}
+            if rule_id.startswith("API-") else
+            {"home", "login", "account", "enrolment", "results", "finance",
+             "admin_console", "upload", "download", "unknown"}
+        )
+        if not isinstance(alert["endpoint_class"], str) or alert["endpoint_class"] not in endpoint_choices:
+            raise Priority2ContractError("Priority 2 endpoint class is invalid")
     pattern_by_rule = {
         "WEB-001": "sqli", "WEB-002": "xss",
         "WEB-004": "path_traversal", "WEB-005": "file_inclusion",
