@@ -29,7 +29,7 @@ Each event type has an exact field set: common fields plus only the listed event
 | Field | Exact validation |
 |---|---|
 | `actor_ref` | One of `SIMUSER-01` through `SIMUSER-05` |
-| `route_template_id` | One of `route_login`, `route_profile`, `route_results`, `route_registration`, `route_records`, `route_export`, `route_admin` |
+| `route_template_id` | One of `route_login`, `route_profile`, `route_results`, `route_registration`, `route_records`, `route_export`, `route_admin`, `route_dashboard`, `route_course`, `route_notifications`, `route_search`, `route_documents` |
 | `method` | `GET`, `POST`, `PUT`, `PATCH`, or `DELETE` |
 | `status_code` | Exact integer 100–599; booleans invalid |
 | `indicator_codes` | List of 0–4 unique values from `traversal_marker`, `sql_injection_marker`, `script_injection_marker`, `malformed_encoding_marker`; no free-form text |
