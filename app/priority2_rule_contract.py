@@ -68,7 +68,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if (type(alert["time_window_seconds"]) is not int
                 or not 1 <= alert["time_window_seconds"] <= 3600):
             raise Priority2ContractError("Priority 2 aggregate window is invalid")
-        if alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
+        if not isinstance(alert["simulated_source_id"], str) or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
             raise Priority2ContractError("Priority 2 simulated source is invalid")
         if rule_id == "API-001":
             if (type(alert["minimum_count"]) is not int
@@ -86,9 +86,9 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                     or type(alert["distinct_endpoint_count"]) is not int
                     or alert["distinct_endpoint_count"] < alert["minimum_endpoints"]
                     or not isinstance(endpoints, list)
+                    or any(not isinstance(value, str) or value not in allowed_endpoints for value in endpoints)
                     or len(endpoints) != len(set(endpoints))
                     or endpoints != sorted(endpoints)
-                    or any(not isinstance(value, str) or value not in allowed_endpoints for value in endpoints)
                     or len(endpoints) != alert["distinct_endpoint_count"]
                     or alert["count"] < alert["distinct_endpoint_count"]):
                 raise Priority2ContractError("API endpoint enumeration metadata is invalid")
@@ -155,13 +155,16 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 or alert["http_method"] in method_policy[alert["endpoint_class"]]):
             raise Priority2ContractError("Synthetic endpoint method policy mismatch is invalid")
     elif rule_id == "WEB-010":
-        if alert["request_shape"] not in {"well_formed", "malformed"} or alert["response_class"] not in {
+        if (not isinstance(alert["request_shape"], str)
+                or alert["request_shape"] not in {"well_formed", "malformed"}
+                or not isinstance(alert["response_class"], str)
+                or alert["response_class"] not in {
             "success", "denied", "not_found", "client_error", "server_error",
             "unexpected", "empty", "unexpected_shape",
         } or not (
             alert["request_shape"] == "malformed"
             or alert["response_class"] in {"unexpected", "unexpected_shape"}
-        ):
+        )):
             raise Priority2ContractError("Malformed request classification is invalid")
     elif rule_id in aggregate_rules:
         if rule_id == "API-001" and alert["count"] < alert["minimum_count"]:
