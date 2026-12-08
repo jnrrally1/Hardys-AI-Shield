@@ -35,6 +35,9 @@ _MESSAGES = {
     "DATA-002": "A fictional account retrieved a large aggregate volume of synthetic records across data categories within the configured window.",
     "DATA-003": "A fictional account accessed a synthetic sensitive or restricted data category; this is a review indicator, not proof of misuse.",
     "DATA-004": "A fictional account performed repeated synthetic download operations within the configured window.",
+    "DATA-005": "A fictional account performed repeated allowed synthetic export operations within the configured window.",
+    "DATA-006": "A synthetic data modification was explicitly denied by the recorded authorization decision; this indicates an attempted unauthorized change, not a successful modification.",
+    "DATA-007": "A fictional account performed repeated allowed synthetic delete operations within the configured window.",
 }
 
 
@@ -557,6 +560,77 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "record_category": category, "simulated_source_id": source,
                     "minimum_count": 5,
                 })
+
+    # DATA-005: independent replay of repeated allowed export operations.
+    export_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "data_export_observed" and event["authorization_decision"] == "allowed":
+            export_groups.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    for (username, source), members in sorted(export_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=600)
+            selected = [row for row in ordered if start <= datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")) <= endpoint]
+            candidates.append((len(selected), endpoint, selected))
+        if candidates:
+            count, endpoint, selected = min(candidates, key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])))
+            if count >= 3:
+                representative = selected[-1]
+                spec = RULES["DATA-005"]
+                expected.append({
+                    "rule_id": "DATA-005", "rule": spec["name"], "username": username,
+                    "count": count, "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 600, "severity": spec["severity"],
+                    "message": _MESSAGES["DATA-005"], "operation_ref": representative["operation_ref"],
+                    "record_category": representative["record_category"], "simulated_source_id": source,
+                    "minimum_count": 3,
+                })
+
+    # DATA-006: denied update attempts only; never characterize them as successful changes.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed" and event["operation_type"] == "update"
+                and event["authorization_decision"] == "denied"):
+            spec = RULES["DATA-006"]
+            expected.append({
+                "rule_id": "DATA-006", "rule": spec["name"], "username": event["username"],
+                "count": 1, "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["DATA-006"],
+                "operation_ref": event["operation_ref"], "record_category": event["record_category"],
+                "owner_username": event["owner_username"], "authorization_decision": "denied",
+            })
+
+    # DATA-007: repeated allowed deletes per fictional account/source/category.
+    delete_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if (event["event_type"] == "data_access_observed" and event["operation_type"] == "delete"
+                and event["authorization_decision"] == "allowed"):
+            delete_groups.setdefault((event["username"], event["simulated_source_id"], event["record_category"]), []).append(event)
+    for (username, source, category), members in sorted(delete_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [row for row in ordered if start <= datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")) <= endpoint]
+            candidates.append((len(selected), endpoint, selected))
+        if candidates:
+            count, endpoint, selected = min(candidates, key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])))
+            if count >= 5:
+                representative = selected[-1]
+                spec = RULES["DATA-007"]
+                expected.append({
+                    "rule_id": "DATA-007", "rule": spec["name"], "username": username,
+                    "count": count, "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["DATA-007"], "operation_ref": representative["operation_ref"],
+                    "record_category": category, "simulated_source_id": source, "minimum_count": 5,
+                })
+
     return expected
 
 
