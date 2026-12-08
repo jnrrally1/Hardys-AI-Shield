@@ -38,8 +38,8 @@ catalogue, routing through all four versions, and explicit baseline handling.
 
 ## Compatibility and security audit
 
-A comparison against the original main baseline reported 116 changed paths:
-115 added files and one modified file, `.github/workflows/tests.yml`. The
+A comparison against the original main baseline reported 117 changed paths:
+116 added files and one modified file, `.github/workflows/tests.yml`. The
 workflow modification adds the integration branch to push-triggered CI so
 future integration commits are tested. No tracked application, parser,
 schema-v2 storage, legacy dashboard, or original evidence file was modified or
