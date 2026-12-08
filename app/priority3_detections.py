@@ -337,3 +337,223 @@ def detect_priority3_availability_rules(events: Any):
     return sorted(alerts, key=lambda a: (a["rule_id"], a["detection_timestamp"],
                                          a.get("service_ref", a.get("dependency_ref", "")),
                                          tuple(a["related_event_ids"])))
+
+
+def detect_artifact_digest_mismatch(events: Any):
+    """INTEGRITY-001: compare supplied observed and expected SHA-256 digests."""
+    batch = normalize_v4_events(events)
+    return [{
+        "rule_id": "INTEGRITY-001", "artifact_ref": e["artifact_ref"], "count": 1,
+        "related_event_ids": [e["event_id"]], "detection_timestamp": e["timestamp"],
+        "severity": "high",
+        "message": "The observed synthetic artifact digest differed from the separately supplied expected digest; authenticity is not established.",
+    } for e in _ordered(batch, {"artifact_digest_observed"})
+      if e["observed_sha256"] != e["expected_sha256"]]
+
+
+def detect_configuration_baseline_drift(events: Any):
+    """INTEGRITY-002: identify differing synthetic configuration profile codes."""
+    batch = normalize_v4_events(events)
+    return [{
+        "rule_id": "INTEGRITY-002", "artifact_ref": e["artifact_ref"],
+        "baseline_ref": e["baseline_ref"], "observed_profile": e["observed_profile"],
+        "expected_profile": e["expected_profile"], "count": 1,
+        "related_event_ids": [e["event_id"]], "detection_timestamp": e["timestamp"],
+        "severity": "medium",
+        "message": "The observed synthetic configuration profile differed from the explicitly supplied baseline profile.",
+    } for e in _ordered(batch, {"configuration_profile_observed"})
+      if e["observed_profile"] != e["expected_profile"]]
+
+
+def detect_audit_sequence_gaps(events: Any):
+    """INTEGRITY-003: detect missing sequence values between observed records in a stream."""
+    batch = normalize_v4_events(events)
+    by_stream = {}
+    for e in _ordered(batch, {"audit_sequence_observed"}):
+        by_stream.setdefault(e["stream_ref"], []).append(e)
+    alerts = []
+    for stream_ref, rows in sorted(by_stream.items()):
+        rows = sorted(rows, key=lambda e: (e["sequence_number"], e["timestamp"], e["event_id"]))
+        for previous, current in zip(rows, rows[1:]):
+            gap = current["sequence_number"] - previous["sequence_number"] - 1
+            if gap > 0:
+                alerts.append({
+                    "rule_id": "INTEGRITY-003", "stream_ref": stream_ref,
+                    "missing_sequence_count": gap, "count": 2,
+                    "related_event_ids": [previous["event_id"], current["event_id"]],
+                    "detection_timestamp": current["timestamp"], "severity": "medium",
+                    "message": "A gap in the observed synthetic audit sequence was detected; missing record contents are not inferred.",
+                })
+    return alerts
+
+
+def detect_evidence_digest_link_mismatch(events: Any):
+    """INTEGRITY-004: compare supplied adjacent synthetic evidence digest links."""
+    batch = normalize_v4_events(events)
+    return [{
+        "rule_id": "INTEGRITY-004", "evidence_ref": e["evidence_ref"], "count": 1,
+        "related_event_ids": [e["event_id"]], "detection_timestamp": e["timestamp"],
+        "severity": "high",
+        "message": "The supplied synthetic evidence-chain digest link did not match its expected previous digest; authenticity is not established.",
+    } for e in _ordered(batch, {"evidence_digest_link_observed"})
+      if e["observed_previous_digest"] != e["expected_previous_digest"]]
+
+
+def detect_unexpected_policy_revision(events: Any):
+    """INTEGRITY-005: compare a synthetic policy revision with its event-supplied allowlist."""
+    batch = normalize_v4_events(events)
+    return [{
+        "rule_id": "INTEGRITY-005", "policy_ref": e["policy_ref"],
+        "observed_revision": e["observed_revision"],
+        "permitted_revisions": list(e["permitted_revisions"]), "count": 1,
+        "related_event_ids": [e["event_id"]], "detection_timestamp": e["timestamp"],
+        "severity": "medium",
+        "message": "The observed synthetic policy revision was absent from the explicitly supplied permitted revision set.",
+    } for e in _ordered(batch, {"policy_revision_observed"})
+      if e["observed_revision"] not in e["permitted_revisions"]]
+
+
+def detect_priority3_integrity_rules(events: Any):
+    """Run INTEGRITY-001..005 in stable deterministic order."""
+    batch = normalize_v4_events(events)
+    alerts = (
+        detect_artifact_digest_mismatch(batch) + detect_configuration_baseline_drift(batch)
+        + detect_audit_sequence_gaps(batch) + detect_evidence_digest_link_mismatch(batch)
+        + detect_unexpected_policy_revision(batch)
+    )
+    return sorted(alerts, key=lambda a: (a["rule_id"], a["detection_timestamp"],
+                                         a.get("artifact_ref", a.get("stream_ref", a.get("evidence_ref", a.get("policy_ref", "")))),
+                                         tuple(a["related_event_ids"])))
+
+
+def detect_telemetry_source_gap(events: Any):
+    """MON-001: expected telemetry observation missing within an inclusive grace window."""
+    batch = normalize_v4_events(events)
+    expected = _ordered(batch, {"telemetry_observation_expected"})
+    observed = _ordered(batch, {"telemetry_clock_observed", "telemetry_ingestion_observed",
+                                "telemetry_source_state_observed"})
+    alerts = []
+    for item in expected:
+        start = _time(item["expected_at"])
+        end = start + timedelta(seconds=item["grace_seconds"])
+        received = any(
+            e["telemetry_source_ref"] == item["telemetry_source_ref"]
+            and start <= _time(e["timestamp"]) <= end for e in observed
+        )
+        if not received:
+            alerts.append({
+                "rule_id": "MON-001", "telemetry_source_ref": item["telemetry_source_ref"],
+                "count": 1, "grace_seconds": item["grace_seconds"],
+                "related_event_ids": [item["event_id"]], "detection_timestamp": _stamp(end),
+                "severity": "medium",
+                "message": "An expected fictional telemetry observation was not received within its configured grace period.",
+            })
+    return alerts
+
+
+def detect_telemetry_clock_skew(events: Any, tolerance_seconds: int = 120):
+    """MON-002: compare source and reference timestamps using a supplied tolerance."""
+    _positive_int(tolerance_seconds, "tolerance_seconds", 86400)
+    batch = normalize_v4_events(events)
+    alerts = []
+    for e in _ordered(batch, {"telemetry_clock_observed"}):
+        skew = abs((_time(e["source_timestamp"]) - _time(e["reference_timestamp"])).total_seconds())
+        if skew > tolerance_seconds:
+            alerts.append({
+                "rule_id": "MON-002", "telemetry_source_ref": e["telemetry_source_ref"],
+                "skew_seconds": int(skew), "tolerance_seconds": tolerance_seconds,
+                "count": 1, "related_event_ids": [e["event_id"]],
+                "detection_timestamp": e["timestamp"], "severity": "medium",
+                "message": "A fictional telemetry source timestamp differed from its supplied reference clock beyond the configured tolerance.",
+            })
+    return alerts
+
+
+def detect_telemetry_ingestion_lag(events: Any, maximum_lag_seconds: int = 300):
+    """MON-003: flag observation-to-ingestion delays above the configured maximum."""
+    _positive_int(maximum_lag_seconds, "maximum_lag_seconds", 86400)
+    batch = normalize_v4_events(events)
+    alerts = []
+    for e in _ordered(batch, {"telemetry_ingestion_observed"}):
+        lag = (_time(e["ingested_at"]) - _time(e["observed_at"])).total_seconds()
+        if lag > maximum_lag_seconds:
+            alerts.append({
+                "rule_id": "MON-003", "telemetry_source_ref": e["telemetry_source_ref"],
+                "lag_seconds": int(lag), "maximum_lag_seconds": maximum_lag_seconds,
+                "count": 1, "related_event_ids": [e["event_id"]],
+                "detection_timestamp": e["timestamp"], "severity": "medium",
+                "message": "Synthetic telemetry ingestion lag exceeded the configured maximum delay.",
+            })
+    return alerts
+
+
+def detect_telemetry_reset_churn(events: Any, minimum_resets: int = 4,
+                                 time_window_seconds: int = 600):
+    """MON-004: repeated reset observations from one synthetic telemetry source."""
+    _positive_int(minimum_resets, "minimum_resets", 100)
+    if minimum_resets < 2:
+        raise ValueError("minimum_resets must be at least 2")
+    _positive_int(time_window_seconds, "time_window_seconds")
+    batch = normalize_v4_events(events)
+    by_source = {}
+    for e in _ordered(batch, {"telemetry_source_state_observed"}):
+        if e["source_state"] == "reset":
+            by_source.setdefault(e["telemetry_source_ref"], []).append(e)
+    alerts = []
+    for source_ref, rows in sorted(by_source.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= time_window_seconds]
+            if len(members) >= minimum_resets:
+                alerts.append({
+                    "rule_id": "MON-004", "telemetry_source_ref": source_ref,
+                    "count": len(members), "minimum_resets": minimum_resets,
+                    "time_window_seconds": time_window_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "medium",
+                    "message": "A fictional telemetry source reported repeated reset states within the configured window.",
+                })
+                break
+    return alerts
+
+
+def detect_monitoring_alert_storm(events: Any, minimum_repeats: int = 20,
+                                  time_window_seconds: int = 300):
+    """MON-005: repeated identical synthetic alert fingerprints in a bounded window."""
+    _positive_int(minimum_repeats, "minimum_repeats", 10000)
+    if minimum_repeats < 2:
+        raise ValueError("minimum_repeats must be at least 2")
+    _positive_int(time_window_seconds, "time_window_seconds")
+    batch = normalize_v4_events(events)
+    by_fingerprint = {}
+    for e in _ordered(batch, {"monitoring_alert_observed"}):
+        by_fingerprint.setdefault(e["alert_fingerprint"], []).append(e)
+    alerts = []
+    for fingerprint, rows in sorted(by_fingerprint.items()):
+        for end in rows:
+            end_time = _time(end["timestamp"])
+            members = [e for e in rows if 0 <= (end_time - _time(e["timestamp"])).total_seconds() <= time_window_seconds]
+            if len(members) >= minimum_repeats:
+                alerts.append({
+                    "rule_id": "MON-005", "alert_fingerprint": fingerprint,
+                    "count": len(members), "minimum_repeats": minimum_repeats,
+                    "time_window_seconds": time_window_seconds,
+                    "related_event_ids": [e["event_id"] for e in members],
+                    "detection_timestamp": end["timestamp"], "severity": "low",
+                    "message": "A repeated synthetic monitoring alert fingerprint exceeded the configured volume threshold.",
+                })
+                break
+    return alerts
+
+
+def detect_priority3_monitoring_rules(events: Any):
+    """Run MON-001..005 in stable deterministic order."""
+    batch = normalize_v4_events(events)
+    alerts = (
+        detect_telemetry_source_gap(batch) + detect_telemetry_clock_skew(batch)
+        + detect_telemetry_ingestion_lag(batch) + detect_telemetry_reset_churn(batch)
+        + detect_monitoring_alert_storm(batch)
+    )
+    return sorted(alerts, key=lambda a: (a["rule_id"], a["detection_timestamp"],
+                                         a.get("telemetry_source_ref", a.get("alert_fingerprint", "")),
+                                         tuple(a["related_event_ids"])))
