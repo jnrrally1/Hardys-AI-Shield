@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from app.event_contract_v3 import normalize_v3_events
+from app.storage import DEFAULT_DATABASE_PATH
 from app.priority2_evidence_verifier import (
     EVIDENCE_CONTRACT_VERSION, Priority2EvidenceError,
     verify_priority2_batch1_alerts,
@@ -47,7 +48,9 @@ def _path(value: str | Path) -> Path:
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise Priority2StoreError("An explicit database path is required")
     path = Path(value).expanduser()
-    if path.exists() and (path.is_symlink() or not path.is_file()):
+    if path.resolve(strict=False) == DEFAULT_DATABASE_PATH.resolve(strict=False):
+        raise Priority2StoreError("The legacy default database path is not permitted")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Priority2StoreError("Database path must be a regular non-symlink file")
     return path
 
