@@ -147,6 +147,18 @@ class AdditionalV2EvidenceVerifierTests(unittest.TestCase):
                 with self.assertRaises(AdditionalV2ContractError):
                     validate_v2_alert("PRIV-003", changed)
 
+    def test_alert_contract_rejects_unhashable_metadata(self):
+        alerts = detect_all(complete_batch())
+        for alert in alerts:
+            if alert["rule_id"] == "PRIV-003":
+                changed = dict(alert, action_code=["role_assignment"])
+                with self.assertRaises(AdditionalV2ContractError):
+                    validate_v2_alert("PRIV-003", changed)
+            if alert["rule_id"] == "SESSION-001":
+                changed = dict(alert, username=["fictional_user_01"])
+                with self.assertRaises(AdditionalV2ContractError):
+                    validate_v2_alert("SESSION-001", changed)
+
     def test_replay_rejects_tampered_finding(self):
         events = complete_batch()
         alerts = detect_all(events)
