@@ -22,6 +22,8 @@ evidence-store wiring is added.
 - Synthetic-only, advisory-only; no live iEnabler access or automated response.
 
 ## Validation status
-Automated GitHub Actions results must be checked on the final branch head.
-Local Windows rehearsal and performance acceptance remain pending. No
-production-readiness or real-world detection-accuracy claim is made.
+GitHub Actions run #48163396753 passed on commit
+`1ccd4b38c875e896772d3ba6612f577efad930d3` (dependency installation,
+compile step, and complete test suite). This is branch-level automated
+validation only. Local Windows rehearsal and performance acceptance remain
+pending. No production-readiness or real-world detection-accuracy claim is made.
