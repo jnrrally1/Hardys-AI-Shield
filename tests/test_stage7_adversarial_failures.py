@@ -24,7 +24,7 @@ from app.evidence_store import (
 )
 from app.log_parser import normalize_events
 from app.login_baselines import FICTIONAL_LOGIN_BASELINES_V1
-from app.storage import initialize_database
+from app.storage import create_fresh_dashboard_database
 
 CONFIGURATION = {
     "AUTH-001": {"threshold": 3, "window_seconds": 300},
@@ -99,7 +99,7 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
         batch_v3 = self.root / "batch-v3.sqlite"
         evidence_v4 = self.root / "evidence-v4-isolation.sqlite"
 
-        initialize_database(dashboard_v2)
+        create_fresh_dashboard_database(dashboard_v2, str(uuid.uuid4()))
         create_fresh_batch_database(batch_v3)
         create_fresh_evidence_database(evidence_v4)
 
