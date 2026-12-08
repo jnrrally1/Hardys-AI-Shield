@@ -6,6 +6,8 @@ from typing import Any
 from app.event_contract_v2 import normalize_v2_events, ROLES, PRIVILEGED_ACTIONS
 from app.additional_v2_contract import RULES
 
+RESTRICTED_RESOURCE_CLASSES = frozenset({"results", "finance", "admin_console"})
+
 
 def _time(event: dict[str, Any]) -> datetime:
     return datetime.strptime(event["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
@@ -188,7 +190,7 @@ def detect_role_change_then_restricted_access(events: Any) -> list[dict[str, Any
     for access in accesses:
         change = changes.get(access["change_ref"])
         if (change is None or access["username"] != change["target_username"]
-                or _time(access) <= _time(change)):
+                or access["resource_class"] not in RESTRICTED_RESOURCE_CLASSES\n                or _time(access) <= _time(change)):
             continue
         alerts.append(_alert(
             "PRIV-002", access["username"],
