@@ -45,7 +45,7 @@ class SyntheticRequestFeatureExtractorTests(unittest.TestCase):
 
     def test_xss_and_command_injection_feature_shapes(self):
         xss = extract_synthetic_request_features(sample("/search?q=<script>"))
-        shell = extract_synthetic_request_features(sample("/run; whoami"))
+        shell = extract_synthetic_request_features(sample("/run; $(whoami)"))
         self.assertIn("xss", xss["pattern_codes"])
         self.assertIn("command_injection", shell["pattern_codes"])
 
