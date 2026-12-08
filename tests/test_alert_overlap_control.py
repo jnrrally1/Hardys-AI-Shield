@@ -1,0 +1,121 @@
+"""Synthetic tests for deterministic alert overlap and duplicate control."""
+import unittest
+from app.alert_overlap_control import AlertOverlapError, aggregate_overlapping_alerts
+
+
+def envelope(rule_id, event_ids, second, contract="v3"):
+    return {"contract_version": contract, "alert": {
+        "rule_id": rule_id, "related_event_ids": event_ids,
+        "detection_timestamp": f"2026-01-01T00:00:{second:02d}+00:00",
+        "message": "synthetic advisory fixture",
+    }}
+
+
+class AlertOverlapControlTests(unittest.TestCase):
+    def test_multiple_rules_on_same_event_group_without_dropping_alerts(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-0001"], 1),
+            envelope("WEB-002", ["SIM-EVENT-0001"], 2),
+            envelope("WEB-003", ["SIM-EVENT-0001"], 3)])
+        self.assertEqual(result["incident_count"], 1)
+        incident = result["incidents"][0]
+        self.assertEqual(incident["alert_count"], 3)
+        self.assertEqual(incident["rule_ids"], ["WEB-001", "WEB-002", "WEB-003"])
+        self.assertEqual(len(incident["alerts"]), 3)
+
+    def test_exact_repeats_are_counted_once_but_retained(self):
+        repeated = envelope("API-010", ["SIM-EVENT-0002"], 4)
+        result = aggregate_overlapping_alerts([repeated, repeated])
+        self.assertEqual(result["unique_alert_count"], 1)
+        self.assertEqual(result["duplicate_observations_suppressed"], 1)
+        self.assertEqual(result["incidents"][0]["alerts"][0]["duplicate_count"], 1)
+
+    def test_distinct_event_references_remain_independent(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-0003"], 5),
+            envelope("WEB-001", ["SIM-EVENT-0004"], 5)])
+        self.assertEqual(result["incident_count"], 2)
+
+    def test_transitive_overlap_groups_chain(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-0005"], 1),
+            envelope("API-003", ["SIM-EVENT-0005", "SIM-EVENT-0006"], 2),
+            envelope("DATA-003", ["SIM-EVENT-0006"], 3)])
+        self.assertEqual(result["incident_count"], 1)
+        self.assertEqual(result["incidents"][0]["alert_count"], 3)
+
+    def test_cross_contract_overlap_preserves_contract_labels(self):
+        result = aggregate_overlapping_alerts([
+            envelope("AUTH-004", ["SIM-EVENT-0007"], 10, "v1"),
+            envelope("WEB-001", ["SIM-EVENT-0007"], 11, "v3"),
+            envelope("INFRA-001", ["SIM-EVENT-0007"], 12, "v4")])
+        self.assertEqual(result["incident_count"], 1)
+        self.assertEqual(result["incidents"][0]["contract_versions"], ["v1", "v3", "v4"])
+
+    def test_outside_window_does_not_link_even_with_same_event_reference(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-0008"], 1),
+            envelope("WEB-002", ["SIM-EVENT-0008"], 20)], correlation_window_seconds=5)
+        self.assertEqual(result["incident_count"], 2)
+
+    def test_input_order_does_not_change_incidents(self):
+        cases = [envelope("WEB-001", ["SIM-EVENT-0009"], 1),
+                 envelope("WEB-002", ["SIM-EVENT-0009"], 2),
+                 envelope("API-003", ["SIM-EVENT-0010"], 3)]
+        self.assertEqual(aggregate_overlapping_alerts(cases),
+                         aggregate_overlapping_alerts(list(reversed(cases))))
+
+    def test_same_identity_with_different_payload_is_not_suppressed(self):
+        first = envelope("WEB-001", ["SIM-EVENT-0017"], 1)
+        second = envelope("WEB-001", ["SIM-EVENT-0017"], 1)
+        second["alert"]["message"] = "different synthetic finding detail"
+        result = aggregate_overlapping_alerts([first, second])
+        self.assertEqual(result["unique_alert_count"], 2)
+        self.assertEqual(result["incidents"][0]["alert_count"], 2)
+
+    def test_same_rule_and_event_but_different_timestamp_is_not_exact_duplicate(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-0011"], 1),
+            envelope("WEB-001", ["SIM-EVENT-0011"], 2)])
+        self.assertEqual(result["unique_alert_count"], 2)
+        self.assertEqual(result["incidents"][0]["alert_count"], 2)
+
+    def test_rejects_invalid_contracts_and_timestamps(self):
+        bad = envelope("WEB-001", ["SIM-EVENT-0012"], 1)
+        bad["contract_version"] = "v5"
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([bad])
+        bad = envelope("WEB-001", ["SIM-EVENT-0013"], 1)
+        bad["alert"]["detection_timestamp"] = "2026-01-01T00:00:01"
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([bad])
+
+    def test_rejects_invalid_window_and_duplicate_event_ids(self):
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([envelope("WEB-001", ["SIM-EVENT-0014"], 1)],
+                                         correlation_window_seconds=True)
+        bad = envelope("WEB-001", ["SIM-EVENT-0015", "SIM-EVENT-0015"], 1)
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([bad])
+
+    def test_accepts_existing_lowercase_hex_synthetic_event_ids(self):
+        result = aggregate_overlapping_alerts([
+            envelope("AUTH-004", ["SIM-" + "a" * 32 + "-0001"], 1, "v1")
+        ])
+        self.assertEqual(result["incident_count"], 1)
+
+    def test_rejects_non_string_contract_version_cleanly(self):
+        bad = envelope("WEB-001", ["SIM-EVENT-0016"], 1)
+        bad["contract_version"] = []
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([bad])
+
+    def test_rejects_empty_and_malformed_inputs(self):
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([])
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([{"contract_version": "v3", "alert": {}}])
+
+
+if __name__ == "__main__":
+    unittest.main()
