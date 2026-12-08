@@ -4,6 +4,7 @@ This registry is additive: it does not change the original six-rule contract,
 schema-v2 storage, or existing evidence verifier.
 """
 from types import MappingProxyType
+import re
 from typing import Any
 
 from app.log_parser import VALID_EVENT_TYPES, VALID_USERNAMES
@@ -11,6 +12,7 @@ from app.log_parser import VALID_EVENT_TYPES, VALID_USERNAMES
 CONTRACT_VERSION = "additional-rules-v1"
 MAX_WINDOW_SECONDS = 86_400
 MAX_THRESHOLD = 100
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
 
 _RULES = {
     "AUTH-004": {
@@ -132,7 +134,7 @@ def validate_additional_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise AdditionalRuleContractError("Alert timestamp is invalid") from None
     refs = alert["related_event_ids"]
     if (not isinstance(refs, list) or not refs
-            or any(not isinstance(ref, str) or len(ref) != 42 for ref in refs)
+            or any(not isinstance(ref, str) or not _EVENT_ID.fullmatch(ref) for ref in refs)
             or len(refs) != len(set(refs))):
         raise AdditionalRuleContractError("Alert event references are invalid")
     if not isinstance(alert["message"], str) or not alert["message"].strip():
