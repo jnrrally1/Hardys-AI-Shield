@@ -131,8 +131,8 @@ def build_priority2_data_scenarios():
     # DATA-010: allowed read followed by allowed export on same synthetic flow/context.
     cases.append(("DATA-010",
         [
-            _data(4800, data_flow_ref="SIMREF-flow-data010"),
-            _export(4801, seconds=600, data_flow_ref="SIMREF-flow-data010"),
+            _data(4800, data_flow_ref="SIMREF-flowdata010"),
+            _export(4801, seconds=600, data_flow_ref="SIMREF-flowdata010"),
         ],
         [_data(4900)]))
 
