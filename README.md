@@ -2,7 +2,7 @@
 
 UG iEnabler AI Shield is an offline educational prototype for validating fictional security events, applying explainable rules, storing results in SQLite, and reviewing them in a local dashboard. It is not an official University of Ghana system and has no integration with UG or iEnabler.
 
-**Authoritative project root:** `C:\Users\KC-USER 63\UG-iEnabler-AI-Shield`. Run commands and make changes from this folder. Do not work in the nested `UG-iEnabler-AI-Shield` copy; it is a separate, older duplicate and is not the maintained project root.
+**Project root:** Run commands from the maintained repository root—the folder containing `README.md`, `dashboard.py`, and `app/`. If an older nested `UG-iEnabler-AI-Shield` copy exists, do not run commands from that separate, older duplicate.
 
 ## Safety boundaries
 
@@ -25,6 +25,27 @@ app/simulator.py -> app/log_parser.py -> app/detections.py
 ```
 
 `log_parser.py` enforces the exact event contract before detection or writes. `detections.py` implements all six documented rule detectors. `storage.py` uses parameterized SQLite operations, transactions, foreign keys, CHECK constraints, and stable rule IDs. `dashboard_data.py` verifies database identity and filters alerts against their event relationships. The dashboard accesses data through these interfaces.
+
+### Additional evidence and evaluation paths
+
+The dashboard and durable evidence interfaces are separate workflows; they do not share or
+migrate one database automatically.
+
+- **Dashboard:** the local Streamlit workflow uses the schema-v2 dashboard database.
+- **Persistent detection batches:** the explicit-path schema-v3 store records immutable
+  simulated event-batch membership and its digest. See
+  [Stage 6.4 — Persistent Detection Batches](docs/stage-6/6.4-persistent-detection-batches.md).
+- **Persistent evidence:** the explicit-path schema-v4 store captures replayable evidence,
+  exact event snapshots, configuration and fictional baseline snapshots. See
+  [Stage 6.5 — Independent Evidence Verification](docs/stage-6/6.5-independent-evidence-verification.md).
+- **Testing and evaluation:** Stage 7 documents functional, integration, adversarial and
+  database-integrity coverage. The
+  [Stage 7.7 evaluation report](docs/stage-7/7.7-final-evaluation-report.md) remains
+  provisional until local benchmark reports are analyzed and the performance acceptance
+  gate passes.
+
+The schema-v3 and schema-v4 stores are developer-facing explicit-path interfaces. Do not
+point the dashboard's `UG_IENABLER_SHIELD_DATABASE` environment variable at either store.
 
 ## Simulated event contract
 
@@ -96,7 +117,7 @@ Back up the existing `data` folder, including any SQLite `-wal`, `-shm`, or `-jo
 
 ## Windows 11 setup and dashboard
 
-Python 3.10 or newer is required. Streamlit is the only third-party runtime dependency. Install it only if and when you choose to run the dashboard; package installation may contact the configured Python package index. The application itself has no outbound network behavior.
+Python 3.10 or newer is required. The configured GitHub Actions workflow validates on Python 3.13; it does not test every supported Python version. Streamlit is the only third-party runtime dependency. Install it only if and when you choose to run the dashboard; package installation may contact the configured Python package index. The application itself has no outbound network behavior.
 
 From the project root in the VS Code terminal:
 
@@ -108,7 +129,7 @@ $env:UG_IENABLER_SHIELD_DATABASE = (Resolve-Path .\data\shield-v2.db).Path
 .\.venv\Scripts\python.exe -m streamlit run dashboard.py --server.address 127.0.0.1
 ```
 
-The setup command is optional and must target a new path. The first run displays an empty database. The dashboard button creates fictional events and stores them atomically with any resulting `AUTH-001` alert. No external server, live UG system, or student account is contacted.
+The setup command is optional and must target a new path. The first run displays an empty database. The dashboard sample button creates fictional events and stores them atomically with any resulting `AUTH-001` alert only; it does not run all six detectors. Use the separate **Run fixed fictional evaluation** control or dedicated test fixtures to demonstrate all six rules. No external server, live UG system, or student account is contacted.
 
 ### Reviewer-facing dashboard
 
