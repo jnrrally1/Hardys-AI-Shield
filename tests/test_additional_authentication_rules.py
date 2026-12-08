@@ -124,5 +124,111 @@ class AdditionalAuthenticationRuleTests(unittest.TestCase):
         )
 
 
+
+    def test_auth007_detects_four_strictly_ordered_outcome_transitions(self):
+        events = [
+            event(100, "fictional_user_01", "login_failed", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(101, "fictional_user_01", "login_success", "sim_src_01", "2026-01-01T10:01:00Z"),
+            event(102, "fictional_user_01", "login_failed", "sim_src_02", "2026-01-01T10:02:00Z"),
+            event(103, "fictional_user_01", "login_success", "sim_src_02", "2026-01-01T10:03:00Z"),
+            event(104, "fictional_user_01", "login_failed", "sim_src_03", "2026-01-01T10:04:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_login_outcome_oscillation
+        alerts = detect_login_outcome_oscillation(events)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["rule_id"], "AUTH-007")
+        self.assertEqual(alerts[0]["observed_value"], 4)
+
+    def test_auth007_does_not_infer_order_for_mixed_same_timestamp_outcomes(self):
+        events = [
+            event(110, "fictional_user_01", "login_failed", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(111, "fictional_user_01", "login_success", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(112, "fictional_user_01", "login_failed", "sim_src_02", "2026-01-01T10:01:00Z"),
+            event(113, "fictional_user_01", "login_success", "sim_src_02", "2026-01-01T10:02:00Z"),
+            event(114, "fictional_user_01", "login_failed", "sim_src_03", "2026-01-01T10:03:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_login_outcome_oscillation
+        self.assertEqual(detect_login_outcome_oscillation(events), [])
+
+    def test_account004_detects_reset_requests_strictly_before_success(self):
+        events = [
+            event(120, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T09:00:00Z"),
+            event(121, "fictional_user_01", "password_reset_requested", "sim_src_02", "2026-01-01T09:30:00Z"),
+            event(122, "fictional_user_01", "login_success", "sim_src_03", "2026-01-01T10:00:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_reset_requests_followed_by_success
+        alerts = detect_reset_requests_followed_by_success(events)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["rule_id"], "ACCOUNT-004")
+        self.assertEqual(alerts[0]["observed_value"], 2)
+        self.assertIn("completion is unknown", alerts[0]["description"])
+
+    def test_account004_excludes_reset_at_success_timestamp(self):
+        events = [
+            event(130, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T09:00:00Z"),
+            event(131, "fictional_user_01", "password_reset_requested", "sim_src_02", "2026-01-01T10:00:00Z"),
+            event(132, "fictional_user_01", "login_success", "sim_src_03", "2026-01-01T10:00:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_reset_requests_followed_by_success
+        self.assertEqual(detect_reset_requests_followed_by_success(events), [])
+
+    def test_account005_detects_distinct_account_lockout_cluster(self):
+        events = [
+            event(140, "fictional_user_01", "account_locked", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(141, "fictional_user_02", "account_locked", "sim_src_01", "2026-01-01T10:05:00Z"),
+            event(142, "fictional_user_03", "account_locked", "sim_src_01", "2026-01-01T10:10:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_multi_account_lockout_cluster
+        alerts = detect_multi_account_lockout_cluster(events)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["rule_id"], "ACCOUNT-005")
+        self.assertEqual(alerts[0]["observed_value"], 3)
+
+    def test_account005_repeated_lock_for_one_account_is_not_distinct_fanout(self):
+        events = [
+            event(150, "fictional_user_01", "account_locked", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(151, "fictional_user_01", "account_locked", "sim_src_01", "2026-01-01T10:01:00Z"),
+            event(152, "fictional_user_01", "account_locked", "sim_src_01", "2026-01-01T10:02:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_multi_account_lockout_cluster
+        self.assertEqual(detect_multi_account_lockout_cluster(events), [])
+
+    def test_account006_detects_reset_request_fanout_across_accounts(self):
+        events = [
+            event(160, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(161, "fictional_user_02", "password_reset_requested", "sim_src_01", "2026-01-01T10:05:00Z"),
+            event(162, "fictional_user_03", "password_reset_requested", "sim_src_01", "2026-01-01T10:10:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_multi_account_reset_request_fanout
+        alerts = detect_multi_account_reset_request_fanout(events)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["rule_id"], "ACCOUNT-006")
+        self.assertEqual(alerts[0]["observed_value"], 3)
+
+    def test_account006_repeated_requests_for_one_account_are_not_fanout(self):
+        events = [
+            event(170, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T10:00:00Z"),
+            event(171, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T10:05:00Z"),
+            event(172, "fictional_user_01", "password_reset_requested", "sim_src_01", "2026-01-01T10:10:00Z"),
+        ]
+        from app.additional_rules.authentication import detect_multi_account_reset_request_fanout
+        self.assertEqual(detect_multi_account_reset_request_fanout(events), [])
+
+    def test_distinct_identity_thresholds_cannot_exceed_contract_cardinality(self):
+        from app.additional_rules.authentication import (
+            detect_multi_account_success_source_fanout,
+            detect_multi_source_success_account_fanout,
+            detect_multi_account_lockout_cluster,
+            detect_multi_account_reset_request_fanout,
+        )
+        with self.assertRaises(ValueError):
+            detect_multi_account_success_source_fanout([], minimum_accounts=6)
+        with self.assertRaises(ValueError):
+            detect_multi_source_success_account_fanout([], minimum_sources=4)
+        with self.assertRaises(ValueError):
+            detect_multi_account_lockout_cluster([], minimum_accounts=6)
+        with self.assertRaises(ValueError):
+            detect_multi_account_reset_request_fanout([], minimum_accounts=6)
+
 if __name__ == "__main__":
     unittest.main()
