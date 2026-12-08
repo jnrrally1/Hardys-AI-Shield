@@ -44,7 +44,7 @@ class PriorityThreeContractTests(unittest.TestCase):
         for item in events:
             with self.subTest(event_type=item["event_type"]):
                 self.assertEqual(normalize_v4_event(item), item)
-        self.assertEqual(len(normalize_v4_events(events)), 20)
+        self.assertEqual(len(normalize_v4_events(events)), 21)
 
     def test_rejects_non_synthetic_wrong_version_and_extra_fields(self):
         valid = event(30, "service_heartbeat_observed")
