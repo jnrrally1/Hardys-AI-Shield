@@ -28,7 +28,7 @@ from app.rule_contract import (
     valid_account_rule_numbers,
     validate_auth003_alert_metadata,
 )
-from app.time_utils import subtract_window_clamped
+from app.time_utils import format_utc_timestamp, subtract_window_clamped
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parent.parent / "data" / "shield.db"
 VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
@@ -346,7 +346,7 @@ def _prepare_alert(
         raise ValueError("Alert contains duplicate related event IDs")
 
     auth003_metadata = None
-    canonical_timestamp = detected_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    canonical_timestamp = format_utc_timestamp(detected_at)
     if rule_id == "AUTH-003":
         if len(normalized_ids) != 1:
             raise ValueError("AUTH-003 must reference exactly one successful login")
@@ -414,7 +414,7 @@ def _prepare_alert(
         "rule_id": rule_id,
         "severity": severity.strip().casefold(),
         "description": description.strip(),
-        "detection_timestamp": detected_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "detection_timestamp": format_utc_timestamp(detected_at),
         "related_event_ids": normalized_ids,
         "time_window_seconds": window,
         "count": count,
