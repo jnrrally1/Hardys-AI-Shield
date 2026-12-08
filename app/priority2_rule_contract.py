@@ -41,6 +41,9 @@ _RULES = {
     "DATA-005": ("repeated_export_activity", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
     "DATA-006": ("unauthorized_data_modification_attempt", "medium", {"operation_ref", "record_category", "owner_username", "authorization_decision"}),
     "DATA-007": ("data_deletion_anomaly", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
+    "DATA-008": ("unusual_data_access_timing", "medium", {"operation_ref", "record_category", "owner_username", "authorization_decision", "access_time_profile", "time_baseline_ref"}),
+    "DATA-009": ("cross_account_data_access", "medium", {"operation_ref", "record_category", "owner_username", "authorization_decision"}),
+    "DATA-010": ("data_access_followed_by_export", "medium", {"operation_ref", "record_category", "simulated_source_id", "data_flow_ref", "export_ref"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -69,7 +72,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001", "DATA-002", "DATA-004", "DATA-005", "DATA-007"}
+    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001", "DATA-002", "DATA-004", "DATA-005", "DATA-007", "DATA-010"}
     refs = alert["related_event_ids"]
     if not isinstance(refs, list) or not refs:
         raise Priority2ContractError("Priority 2 event references are invalid")
@@ -127,6 +130,15 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                     or not isinstance(alert["record_category"], str)
                     or alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}):
                 raise Priority2ContractError("DATA-001 aggregate metadata is invalid")
+        elif rule_id == "DATA-010":
+            if (alert["count"] != 2
+                    or type(alert["time_window_seconds"]) is not int
+                    or not 1 <= alert["time_window_seconds"] <= 600
+                    or not isinstance(alert["data_flow_ref"], str)
+                    or not _REQUEST_REF.fullmatch(alert["data_flow_ref"])
+                    or not isinstance(alert["export_ref"], str)
+                    or not _REQUEST_REF.fullmatch(alert["export_ref"])):
+                raise Priority2ContractError("DATA-010 access/export correlation metadata is invalid")
         elif rule_id == "API-008":
             targets = alert["target_usernames"]
             if (type(alert["minimum_targets"]) is not int
@@ -271,6 +283,20 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 or not isinstance(alert["owner_username"], str)
                 or alert["owner_username"] not in VALID_USERNAMES):
             raise Priority2ContractError("Denied data-modification metadata is invalid")
+    elif rule_id == "DATA-008":
+        if (alert["authorization_decision"] != "allowed"
+                or alert["access_time_profile"] != "outside_baseline"
+                or not isinstance(alert["owner_username"], str)
+                or alert["owner_username"] not in VALID_USERNAMES
+                or not isinstance(alert["time_baseline_ref"], str)
+                or not _REQUEST_REF.fullmatch(alert["time_baseline_ref"])):
+            raise Priority2ContractError("Unusual data-access timing metadata is invalid")
+    elif rule_id == "DATA-009":
+        if (alert["authorization_decision"] != "allowed"
+                or not isinstance(alert["owner_username"], str)
+                or alert["owner_username"] not in VALID_USERNAMES
+                or alert["owner_username"] == alert["username"]):
+            raise Priority2ContractError("Cross-account data-access metadata is invalid")
     elif rule_id == "API-010":
         if (alert["authentication_decision"] not in {"missing", "invalid"}
                 or alert["authorization_decision"] != "allowed"):
