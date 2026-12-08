@@ -7,6 +7,7 @@ from pathlib import Path
 from app.detection_batches import create_fresh_batch_database, persist_detection_batch
 from app.evidence_store import (
     EvidenceStoreError,
+    TRIGGERS,
     EvidenceStorePathOccupied,
     create_fresh_evidence_database,
     persist_detection_evidence_set,
@@ -39,6 +40,34 @@ def event(number=1, **changes):
     return value
 
 
+def sample_events():
+    rows = []
+    def add(username, kind, stamp, source="sim_src_01"):
+        rows.append({
+            "event_id": f"SIM-{len(rows) + 1:032x}-0000",
+            "username": username, "event_type": kind,
+            "simulated_source_id": source,
+            "timestamp": f"2026-01-15T{stamp}Z", "simulated": True,
+        })
+    add("fictional_user_01", "login_failed", "09:00:00")
+    add("fictional_user_01", "login_failed", "09:00:01")
+    add("fictional_user_01", "login_failed", "09:00:02")
+    add("fictional_user_02", "login_failed", "09:00:01")
+    add("fictional_user_03", "login_failed", "09:00:02")
+    add("fictional_user_01", "login_success", "20:00:00", "sim_src_03")
+    add("fictional_user_02", "mfa_failed", "10:00:00")
+    add("fictional_user_02", "mfa_failed", "10:00:01")
+    add("fictional_user_02", "mfa_failed", "10:00:02")
+    add("fictional_user_03", "password_reset_requested", "11:00:00")
+    add("fictional_user_03", "password_reset_requested", "11:00:01")
+    add("fictional_user_03", "password_reset_requested", "11:00:02")
+    add("fictional_user_04", "login_failed", "12:00:00")
+    add("fictional_user_04", "mfa_failed", "12:00:01")
+    add("fictional_user_04", "login_failed", "12:00:02")
+    add("fictional_user_04", "account_locked", "12:00:03")
+    return rows
+
+
 class PersistedEvidenceStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ai-shield-stage653-")
@@ -46,7 +75,7 @@ class PersistedEvidenceStoreTests(unittest.TestCase):
         self.batch_path = self.root / "batch.sqlite3"
         self.evidence_path = self.root / "evidence.sqlite3"
         create_fresh_batch_database(self.batch_path)
-        persist_detection_batch(self.batch_path, BATCH_ID, [event()], [])
+        persist_detection_batch(self.batch_path, BATCH_ID, sample_events(), [])
         create_fresh_evidence_database(self.evidence_path)
 
     def tearDown(self):
@@ -80,6 +109,7 @@ class PersistedEvidenceStoreTests(unittest.TestCase):
         self.assertEqual(result["status"], "replay_matched_internal_consistency_only")
         self.assertEqual(result["replay_status"], "matched")
         self.assertEqual(result["external_batch_comparison"], "matched")
+        self.assertEqual(saved["evidence_record_count"], 6)
         self.assertEqual(result["authenticity_status"], "unavailable")
         self.assertEqual(result["provenance_status"], "not_established")
 
@@ -98,11 +128,13 @@ class PersistedEvidenceStoreTests(unittest.TestCase):
                 "UPDATE detection_evidence_sets SET canonical_envelope=? WHERE evidence_set_id=?",
                 ('{"tampered":true}', saved["evidence_set_id"]),
             )
+            connection.execute(TRIGGERS["detection_evidence_sets_no_update"])
             connection.commit()
         finally:
             connection.close()
-        with self.assertRaises(EvidenceStoreError):
-            verify_persisted_evidence_set(self.evidence_path, saved["evidence_set_id"])
+        result = verify_persisted_evidence_set(self.evidence_path, saved["evidence_set_id"])
+        self.assertEqual(result["status"], "invalid")
+        self.assertEqual(result["evidence_integrity_status"], "mismatch")
 
     def test_duplicate_batch_evidence_is_rejected_without_replacement(self):
         self.persist()
