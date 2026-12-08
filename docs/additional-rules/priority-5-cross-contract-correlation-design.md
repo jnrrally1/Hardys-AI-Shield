@@ -37,6 +37,21 @@ stage; denied data operations do not satisfy the final stage.
 - Existing event contracts, rule detectors, evidence stores, and dashboard
   modules are not modified.
 
+## Correlation rule CORR-002
+
+The engine also emits an advisory incident for an account-recovery-to-API
+inconsistency sequence:
+
+1. At least two v1 password-reset requests occur for one fictional account and
+   simulated source within the configured authentication window.
+2. A later v2 session-creation event occurs for that same account/source.
+3. A later v3 API request for that account/source is classified as having
+   missing or invalid authentication while authorization is allowed and the
+   response is successful.
+
+This is an inconsistency indicator, not proof of account takeover or successful
+unauthorized access. The incident records the API target account separately.
+
 ## Infrastructure context
 
 v4 has no user identity. Same-source and nearby-time infrastructure/monitoring
@@ -67,6 +82,7 @@ or provenance claim.
 
 ## Validation
 
-Tests cover a positive v1-v2-v3 chain, negative cases, v4 contextual evidence,
-contract validation, cross-contract duplicate IDs, invalid time windows, and
+Tests cover positive v1-v2-v3 sequences for both correlation patterns, negative
+cases, multiple incident types in one batch, v4 contextual evidence, contract
+validation, cross-contract duplicate IDs, invalid time windows, and
 deterministic output.
