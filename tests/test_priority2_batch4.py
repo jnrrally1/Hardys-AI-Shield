@@ -175,7 +175,7 @@ class Priority2BatchFourTests(unittest.TestCase):
         for i in range(20):
             endpoint = API_ENDPOINTS[i % 5]
             seconds = 0 if i == 0 else (60 if i == 19 else i * 3)
-            events.append(api(600 + i, seconds, endpoint_class=endpoint))
+            events.append(api(600 + i, seconds, endpoint_class=endpoint, actor_role="administrator"))
         alerts = all_alerts(events)
         result = verify_priority2_batch1_alerts(events, alerts)
         self.assertTrue(result["verified"])
