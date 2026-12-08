@@ -1,5 +1,7 @@
 """Tests for the offline detector benchmark runner."""
 
+import hashlib
+import json
 import unittest
 
 from app.performance_benchmarks import (
@@ -15,9 +17,13 @@ class DetectorBenchmarkTests(unittest.TestCase):
 
     def test_benchmark_operation_retains_raw_samples_and_digest(self):
         ticks = iter([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130])
+        expected = hashlib.sha256(
+            json.dumps({"stable": True}, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
         result = _benchmark_operation(
             lambda: {"stable": True},
-            expected_digest="d7b3a5e3b7a6d6f3d7d4f0d0e8d5a1f5b5d0b9f0a7d2f7b7f3f8a0e6c9d1b2a3",
+            expected_digest=expected,
             warmups=2, repetitions=7, cutoff_seconds=1.0,
             clock=lambda: next(ticks),
         )
