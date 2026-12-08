@@ -90,6 +90,18 @@ class AlertOverlapControlTests(unittest.TestCase):
         with self.assertRaises(AlertOverlapError):
             aggregate_overlapping_alerts([bad])
 
+    def test_accepts_existing_lowercase_hex_synthetic_event_ids(self):
+        result = aggregate_overlapping_alerts([
+            envelope("AUTH-004", ["SIM-" + "a" * 32 + "-0001"], 1, "v1")
+        ])
+        self.assertEqual(result["incident_count"], 1)
+
+    def test_rejects_non_string_contract_version_cleanly(self):
+        bad = envelope("WEB-001", ["SIM-EVENT-0016"], 1)
+        bad["contract_version"] = []
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([bad])
+
     def test_rejects_empty_and_malformed_inputs(self):
         with self.assertRaises(AlertOverlapError):
             aggregate_overlapping_alerts([])
