@@ -22,6 +22,9 @@ _MESSAGES = {
     "API-003": "One fictional API account and simulated source received repeated denied API authorization decisions.",
     "API-004": "One synthetic token reference appeared across multiple fictional accounts or an unusual number of simulated sources; this does not establish token theft or ownership.",
     "API-005": "An API request fell outside the supplied versioned synthetic role-to-endpoint policy; the recorded authorization outcome is shown without inferring access.",
+    "API-006": "An API request carried an unexpected or malformed synthetic parameter-profile classification; no parameter values are retained.",
+    "API-007": "An API request produced a server-error or unexpected response classification.",
+    "API-008": "One simulated source accessed multiple distinct fictional target accounts within the configured window.",
 }
 
 
@@ -449,3 +452,97 @@ def detect_api_role_privilege_violations(events: Any) -> list[dict[str, Any]]:
         and event["actor_role"] in _API_ROLE_POLICY_V1
         and event["endpoint_class"] not in _API_ROLE_POLICY_V1[event["actor_role"]]
     ]
+
+
+
+def detect_api_parameter_manipulation_anomalies(events: Any) -> list[dict[str, Any]]:
+    """API-006: flag unexpected or malformed synthetic parameter profiles."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert("API-006", event, parameter_profile=event["parameter_profile"])
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "api_request_observed"
+        and event["parameter_profile"] in {"unexpected", "malformed"}
+    ]
+
+
+def detect_api_response_anomalies(events: Any) -> list[dict[str, Any]]:
+    """API-007: flag server-error and unexpected response classifications."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert("API-007", event, response_class=event["response_class"])
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "api_request_observed"
+        and event["response_class"] in {"server_error", "unexpected", "unexpected_shape"}
+    ]
+
+
+def _best_api_target_window(
+    events: list[dict[str, Any]], seconds: int,
+) -> tuple[list[dict[str, Any]], datetime, list[str]] | None:
+    ordered = sorted(events, key=lambda item: (item["timestamp"], item["event_id"]))
+    endpoints = sorted({
+        datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+        for item in ordered
+    })
+    candidates = []
+    for endpoint in endpoints:
+        start = endpoint - timedelta(seconds=seconds)
+        members = [
+            item for item in ordered
+            if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+        ]
+        targets = sorted({item["target_username"] for item in members})
+        candidates.append((len(targets), len(members), endpoint, members, targets))
+    if not candidates:
+        return None
+    _, _, endpoint, members, targets = min(
+        candidates,
+        key=lambda item: (
+            -item[0], -item[1], item[2],
+            tuple(event["event_id"] for event in item[3]),
+        ),
+    )
+    return members, endpoint, targets
+
+
+def detect_api_account_switching(
+    events: Any, minimum_targets: int = 3, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """API-008: one simulated source accesses multiple distinct target accounts."""
+    if type(minimum_targets) is not int or not 2 <= minimum_targets <= 5:
+        raise ValueError("minimum_targets must be an integer from 2 through 5")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for event in batch:
+        if event["event_type"] == "api_request_observed":
+            by_source.setdefault(event["simulated_source_id"], []).append(event)
+    alerts = []
+    for source, members in sorted(by_source.items()):
+        best = _best_api_target_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, targets = best
+        if len(targets) < minimum_targets:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-008",
+            "rule": RULES["API-008"]["name"],
+            "username": representative["username"],
+            "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-008"]["severity"],
+            "message": _MESSAGES["API-008"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "simulated_source_id": source,
+            "distinct_target_count": len(targets),
+            "target_usernames": targets,
+            "minimum_targets": minimum_targets,
+        })
+    return alerts
