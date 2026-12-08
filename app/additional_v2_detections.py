@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.event_contract_v2 import normalize_v2_events, ROLES, PRIVILEGED_ACTIONS
+from app.additional_v2_contract import RULES
 
 
 def _time(event: dict[str, Any]) -> datetime:
@@ -19,6 +20,7 @@ def _alert(rule_id: str, username: str, refs: list[str], timestamp: str,
            window: int, severity: str, message: str, **extra: Any) -> dict[str, Any]:
     return {
         "rule_id": rule_id,
+        "rule": RULES[rule_id]["name"],
         "username": username,
         "related_event_ids": refs,
         "detection_timestamp": timestamp,
@@ -185,7 +187,8 @@ def detect_role_change_then_restricted_access(events: Any) -> list[dict[str, Any
     )
     for access in accesses:
         change = changes.get(access["change_ref"])
-        if change is None or _time(access) <= _time(change):
+        if (change is None or access["username"] != change["target_username"]
+                or _time(access) <= _time(change)):
             continue
         alerts.append(_alert(
             "PRIV-002", access["username"],
