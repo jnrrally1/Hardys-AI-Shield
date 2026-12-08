@@ -8,9 +8,9 @@ from typing import Any
 from app.log_parser import VALID_USERNAMES
 
 CONTRACT_VERSION = "additional-rules-v2"
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
-_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\\Z")
-_CHANGE_REF = re.compile(r"SIMREF-[a-z0-9]{8,32}\\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
+_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\Z")
+_CHANGE_REF = re.compile(r"SIMREF-[a-z0-9]{8,32}\Z")
 
 _SPECS = {
     "SESSION-001": ("concurrent_synthetic_sessions", "medium", {
