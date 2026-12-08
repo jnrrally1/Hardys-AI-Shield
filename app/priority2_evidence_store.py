@@ -159,6 +159,7 @@ def persist_priority2_evidence_set(
         connection = _connect_readonly(path)
         connection.close()
         writer = sqlite3.connect(path)
+        writer.row_factory = sqlite3.Row
         try:
             writer.execute("BEGIN IMMEDIATE")
             _validate_store(writer)
