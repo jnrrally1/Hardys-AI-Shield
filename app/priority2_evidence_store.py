@@ -5,7 +5,6 @@ the existing v1/v2 evidence stores. Callers must provide an explicit path.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sqlite3
@@ -15,6 +14,7 @@ from typing import Any
 
 from app.event_contract_v3 import normalize_v3_events
 from app.storage import DEFAULT_DATABASE_PATH
+from app.evidence_store_common import canonical_evidence_json, domain_separated_sha256
 from app.priority2_evidence_verifier import (
     EVIDENCE_CONTRACT_VERSION, Priority2EvidenceError,
     verify_priority2_batch1_alerts,
@@ -35,14 +35,11 @@ class Priority2StoreNotFound(Priority2StoreError):
 
 
 def _canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-                      allow_nan=False)
+    return canonical_evidence_json(value, ensure_ascii=True)
 
 
 def _digest(domain: str, value: Any) -> str:
-    payload = (domain + "\\0" + _canonical(value)).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
-
+    return domain_separated_sha256(domain, value, ensure_ascii=True)
 
 def _path(value: str | Path) -> Path:
     if not isinstance(value, (str, Path)) or not str(value).strip():
