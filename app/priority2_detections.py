@@ -19,6 +19,9 @@ _MESSAGES = {
     "WEB-010": "A synthetic web request had malformed request metadata or an unexpected response classification.",
     "API-001": "One fictional API account and simulated source produced an unusually high request count in a short window.",
     "API-002": "One fictional API account and simulated source accessed many distinct API endpoint classes in a short window.",
+    "API-003": "One fictional API account and simulated source received repeated denied API authorization decisions.",
+    "API-004": "One synthetic token reference appeared across multiple fictional accounts or an unusual number of simulated sources; this does not establish token theft or ownership.",
+    "API-005": "An API request fell outside the supplied versioned synthetic role-to-endpoint policy; the recorded authorization outcome is shown without inferring access.",
 }
 
 
@@ -293,3 +296,156 @@ def detect_api_endpoint_enumeration(
             "minimum_endpoints": minimum_endpoints,
         })
     return alerts
+
+
+
+def detect_api_authorization_denial_burst(
+    events: Any, minimum_denials: int = 5, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """API-003: repeated denied authorization decisions per account/source pair."""
+    if type(minimum_denials) is not int or not 2 <= minimum_denials <= 10_000:
+        raise ValueError("minimum_denials must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    denied = [
+        event for event in batch
+        if event["event_type"] == "api_request_observed"
+        and event["authorization_decision"] == "denied"
+    ]
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in denied:
+        grouped.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    alerts = []
+    for (username, source), members in sorted(grouped.items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_denials:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-003",
+            "rule": RULES["API-003"]["name"],
+            "username": username,
+            "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-003"]["severity"],
+            "message": _MESSAGES["API-003"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "simulated_source_id": source,
+            "minimum_count": minimum_denials,
+        })
+    return alerts
+
+
+def _best_token_reference_window(
+    events: list[dict[str, Any]], seconds: int,
+) -> tuple[list[dict[str, Any]], datetime, list[str], list[str]] | None:
+    ordered = sorted(events, key=lambda item: (item["timestamp"], item["event_id"]))
+    endpoints = sorted({
+        datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+        for item in ordered
+    })
+    candidates = []
+    for endpoint in endpoints:
+        start = endpoint - timedelta(seconds=seconds)
+        members = [
+            item for item in ordered
+            if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+        ]
+        usernames = sorted({item["username"] for item in members})
+        sources = sorted({item["simulated_source_id"] for item in members})
+        candidates.append((len(usernames), len(sources), len(members), endpoint, members, usernames, sources))
+    if not candidates:
+        return None
+    _, _, _, endpoint, members, usernames, sources = min(
+        candidates,
+        key=lambda item: (
+            -item[0], -item[1], -item[2], item[3],
+            tuple(event["event_id"] for event in item[4]),
+        ),
+    )
+    return members, endpoint, usernames, sources
+
+
+def detect_synthetic_token_reference_reuse(
+    events: Any, minimum_distinct_usernames: int = 2,
+    minimum_distinct_sources: int = 3, time_window_seconds: int = 3600,
+) -> list[dict[str, Any]]:
+    """API-004: synthetic token reference spans multiple actors or sources."""
+    if type(minimum_distinct_usernames) is not int or not 2 <= minimum_distinct_usernames <= 5:
+        raise ValueError("minimum_distinct_usernames must be an integer from 2 through 5")
+    if type(minimum_distinct_sources) is not int or not 2 <= minimum_distinct_sources <= 3:
+        raise ValueError("minimum_distinct_sources must be an integer from 2 through 3")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 86_400:
+        raise ValueError("time_window_seconds must be an integer from 1 through 86400")
+    batch = normalize_v3_events(events)
+    by_token: dict[str, list[dict[str, Any]]] = {}
+    for event in batch:
+        if event["event_type"] == "api_request_observed":
+            by_token.setdefault(event["token_ref"], []).append(event)
+    alerts = []
+    for token_ref, members in sorted(by_token.items()):
+        best = _best_token_reference_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, usernames, sources = best
+        if (len(usernames) < minimum_distinct_usernames
+                and len(sources) < minimum_distinct_sources):
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-004",
+            "rule": RULES["API-004"]["name"],
+            "username": usernames[0],
+            "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-004"]["severity"],
+            "message": _MESSAGES["API-004"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "token_ref": token_ref,
+            "distinct_username_count": len(usernames),
+            "distinct_source_count": len(sources),
+            "minimum_distinct_usernames": minimum_distinct_usernames,
+            "minimum_distinct_sources": minimum_distinct_sources,
+            "usernames": usernames,
+            "simulated_source_ids": sources,
+        })
+    return alerts
+
+
+_API_ROLE_POLICY_V1 = {
+    "student": frozenset({"profile_read", "enrolment_read", "results_read"}),
+    "staff": frozenset({"profile_read", "enrolment_read", "results_read", "finance_read"}),
+    "support": frozenset({"profile_read", "enrolment_read", "account_update"}),
+    "administrator": frozenset({
+        "profile_read", "enrolment_read", "results_read", "finance_read",
+        "account_update", "admin_role", "data_export",
+    }),
+}
+
+
+def detect_api_role_privilege_violations(events: Any) -> list[dict[str, Any]]:
+    """API-005: compare each request with the version-1 synthetic role policy."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert(
+            "API-005", event,
+            actor_role=event["actor_role"],
+            target_username=event["target_username"],
+            authorization_decision=event["authorization_decision"],
+            policy_version=1,
+        )
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "api_request_observed"
+        and event["endpoint_class"] in _API_ROLE_POLICY_V1
+        and event["endpoint_class"] not in _API_ROLE_POLICY_V1[event["actor_role"]]
+    ]
