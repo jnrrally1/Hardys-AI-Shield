@@ -2,7 +2,7 @@
 
 **Branch:** `additional-rules/priority-4-ingestion-classification`  
 **Base:** `integration/additional-security-priorities`  
-**Status:** initial synthetic classifier implementation; raw-log adapter is not implemented.
+**Status:** bounded synthetic sample extractor and classifier implemented; production source adapter is not implemented.
 
 ## Objective
 
