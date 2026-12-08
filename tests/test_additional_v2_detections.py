@@ -150,6 +150,19 @@ class PriorityOneV2DetectorTests(unittest.TestCase):
         )
         self.assertEqual(len(detect_role_change_then_restricted_access([changed, access])), 1)
 
+    def test_priv002_requires_the_accessing_account_to_match_the_change_target(self):
+        changed = event(
+            65, "role_changed", change_ref="SIMREF-change65",
+            actor_username="fictional_user_02", target_username="fictional_user_01",
+            role_before="student", role_after="staff",
+        )
+        access = event(
+            66, "resource_accessed", 1, change_ref="SIMREF-change65",
+            resource_class="results", authorization_decision="allowed",
+        )
+        access["username"] = "fictional_user_02"
+        self.assertEqual(detect_role_change_then_restricted_access([changed, access]), [])
+
     def test_priv002_same_timestamp_is_not_treated_as_after(self):
         changed = event(
             63, "role_changed", change_ref="SIMREF-change63",
