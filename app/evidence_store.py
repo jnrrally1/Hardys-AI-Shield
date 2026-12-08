@@ -263,6 +263,7 @@ def persist_detection_evidence_set(
         "contract": {
             "evidence_envelope_version": EVIDENCE_ENVELOPE_VERSION,
             "evidence_canonicalization_version": EVIDENCE_CANONICALIZATION_VERSION,
+            "domain": "ug-ienabler-ai-shield/detection-evidence-envelope/v2",
             "detector_version": DETECTOR_VERSION,
         },
         "decision": {"decision_set": "complete_batch", "evidence_record_count": len(evidence)},
@@ -361,8 +362,20 @@ def verify_persisted_evidence_set(
                 or envelope["contract"] != {
                     "evidence_envelope_version": EVIDENCE_ENVELOPE_VERSION,
                     "evidence_canonicalization_version": EVIDENCE_CANONICALIZATION_VERSION,
+                    "domain": "ug-ienabler-ai-shield/detection-evidence-envelope/v2",
                     "detector_version": DETECTOR_VERSION,
                 }
+                or not isinstance(envelope["decision"], dict)
+                or set(envelope["decision"]) != {"decision_set", "evidence_record_count"}
+                or envelope["decision"]["decision_set"] != "complete_batch"
+                or envelope["decision"]["evidence_record_count"] != len(envelope["evidence_records"])
+                or not isinstance(envelope["batch_binding"], dict)
+                or set(envelope["batch_binding"]) != {
+                    "batch_id", "batch_contract_version", "batch_schema_version",
+                    "batch_canonicalization_version", "event_digest"}
+                or envelope["batch_binding"]["batch_contract_version"] != BATCH_CONTRACT_VERSION
+                or envelope["batch_binding"]["batch_schema_version"] != BATCH_SCHEMA_VERSION
+                or envelope["batch_binding"]["batch_canonicalization_version"] != BATCH_CANONICALIZATION_VERSION
                 or not isinstance(envelope["evidence_records"], list)
                 or len(envelope["evidence_records"]) > _MAX_EVIDENCE_RECORDS
                 or not isinstance(envelope["event_snapshot"], dict)
