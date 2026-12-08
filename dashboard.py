@@ -1,5 +1,7 @@
 """Local Streamlit dashboard for simulated UG iEnabler AI Shield data."""
 
+import json
+
 import streamlit as st
 
 from app.dashboard_data import (
@@ -13,6 +15,8 @@ from app.dashboard_data import (
     verified_simulated_alerts,
 )
 from app.evaluation_dashboard import evaluation_view_data, run_fixed_evaluation
+from app.additional_rules_integration import detect_additional_rules
+from app.additional_alert_triage import build_additional_triage_rows, AdditionalAlertTriageError
 from app.rule_explanations import RULE_CATALOGUE, build_alert_explanations
 from app.storage import StorageError
 
@@ -43,6 +47,82 @@ except (StorageError, OSError):
     st.stop()
 
 st.caption("All counts, charts, alerts, and investigation records below are SIMULATED.")
+
+st.subheader("SIMULATED additional-rule preview (v1–v4)")
+st.warning(
+    "Preview only: paste fictional events for exactly one contract version. "
+    "The events and resulting alerts stay in memory and are not saved to the schema-v2 database."
+)
+st.caption(
+    "Do not paste production logs, credentials, tokens, cookies, IP addresses, or personal records. "
+    "The selected contract is dispatched independently; event schemas are never mixed."
+)
+additional_contract = st.selectbox(
+    "Additional event contract",
+    options=["v1", "v2", "v3", "v4"],
+    key="additional_preview_contract",
+)
+additional_events_json = st.text_area(
+    "Synthetic event batch (JSON array)",
+    height=180,
+    placeholder='[{"event_id":"SIM-...","event_type":"..."}]',
+    key="additional_preview_events",
+)
+additional_baseline_json = ""
+if additional_contract == "v2":
+    additional_baseline_json = st.text_area(
+        "Fictional v2 baseline (JSON object)",
+        height=120,
+        placeholder='{"...":"..."}',
+        key="additional_preview_baseline",
+    )
+if st.button("Run additional-rule preview", key="run_additional_rule_preview"):
+    try:
+        parsed_events = json.loads(additional_events_json)
+        if not isinstance(parsed_events, list) or not parsed_events:
+            raise ValueError("The event batch must be a non-empty JSON array.")
+        parsed_baseline = None
+        if additional_contract == "v2":
+            parsed_baseline = json.loads(additional_baseline_json)
+            if not isinstance(parsed_baseline, dict):
+                raise ValueError("The v2 baseline must be a JSON object.")
+        preview_alerts = detect_additional_rules(
+            additional_contract, parsed_events, baseline=parsed_baseline
+        )
+        st.session_state["additional_preview_rows"] = build_additional_triage_rows(preview_alerts)
+        st.session_state["additional_preview_error"] = None
+    except (ValueError, TypeError, json.JSONDecodeError, AdditionalAlertTriageError) as error:
+        st.session_state["additional_preview_rows"] = None
+        st.session_state["additional_preview_error"] = type(error).__name__
+    except Exception as error:
+        st.session_state["additional_preview_rows"] = None
+        st.session_state["additional_preview_error"] = type(error).__name__
+
+additional_preview_error = st.session_state.get("additional_preview_error")
+if additional_preview_error:
+    st.error(
+        f"The synthetic preview was rejected ({additional_preview_error}). "
+        "Check the selected contract and required fields; no records were saved."
+    )
+additional_preview_rows = st.session_state.get("additional_preview_rows")
+if additional_preview_rows is not None:
+    if additional_preview_rows:
+        st.write(f"**Advisory alerts:** {len(additional_preview_rows)}")
+        st.dataframe(
+            [
+                {key: row[key] for key in (
+                    "rule_id", "priority", "contract_version", "severity",
+                    "detection_timestamp", "related_event_count",
+                    "review_guidance", "message",
+                )}
+                for row in additional_preview_rows
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info("No additional-rule alerts were emitted for this synthetic batch.")
+
 
 if st.button("Generate and process fictional test events", type="primary"):
     try:
