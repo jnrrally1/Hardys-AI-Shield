@@ -264,7 +264,7 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     }
     for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
         if (event["event_type"] == "api_request_observed"
-                and event["endpoint_class"] in role_policy
+                and event["actor_role"] in role_policy
                 and event["endpoint_class"] not in role_policy[event["actor_role"]]):
             spec = RULES["API-005"]
             expected.append({
