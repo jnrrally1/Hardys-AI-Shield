@@ -17,6 +17,9 @@ _RULES = {
     "WEB-003": ("csrf_origin_validation_indicator", "medium", {
         "request_ref", "endpoint_class", "origin_class", "csrf_decision",
     }),
+    "WEB-004": ("path_traversal_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
+    "WEB-005": ("file_inclusion_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
+    "WEB-006": ("command_injection_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -66,9 +69,13 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         "admin_console", "upload", "download", "unknown",
     }:
         raise Priority2ContractError("Priority 2 endpoint class is invalid")
-    if rule_id in {"WEB-001", "WEB-002"}:
-        expected_code = "sqli" if rule_id == "WEB-001" else "xss"
-        if alert["pattern_code"] != expected_code:
+    pattern_by_rule = {
+        "WEB-001": "sqli", "WEB-002": "xss",
+        "WEB-004": "path_traversal", "WEB-005": "file_inclusion",
+        "WEB-006": "command_injection",
+    }
+    if rule_id in pattern_by_rule:
+        if alert["pattern_code"] != pattern_by_rule[rule_id]:
             raise Priority2ContractError("Priority 2 pattern code does not match the rule")
     else:
         if not isinstance(alert["origin_class"], str) or alert["origin_class"] not in {"cross_site", "missing"}:
