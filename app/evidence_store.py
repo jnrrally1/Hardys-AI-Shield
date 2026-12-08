@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.detection_batches import (
+    BatchStoreError,
     BATCH_CONTRACT_VERSION,
     BATCH_SCHEMA_VERSION,
     CANONICALIZATION_VERSION as BATCH_CANONICALIZATION_VERSION,
@@ -602,7 +603,10 @@ def verify_detection_evidence_set(database_path: str | Path, evidence_set_id: st
                             "authorization": "unavailable", "provenance": "not_established",
                             "reason_codes": ["EXTERNAL_BATCH_MISMATCH"]}
                 external = "matched"
-            except Exception:
+            except BatchStoreError:
+                # Only expected batch-store availability/integrity failures make
+                # this optional comparison unavailable. Unexpected exceptions
+                # must remain visible to callers instead of being misclassified.
                 external = "unavailable"
         baseline = envelope["baseline_binding"]["content"] if envelope["baseline_binding"] else None
         replay = verify_detection_evidence_batch(
