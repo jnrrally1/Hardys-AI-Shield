@@ -2,7 +2,7 @@ name: Python tests
 
 on:
   push:
-    branches: [main, integration/additional-security-priorities]
+    branches: [main, integration/additional-security-priorities, 'additional-rules/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
