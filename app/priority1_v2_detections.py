@@ -161,7 +161,8 @@ def detect_role_change_then_restricted_access(
     alerts = []
     for access in _ordered(batch, {"resource_accessed"}):
         change = changes.get(access.get("change_ref"))
-        if (change is None or access["username"] != change["username"]\n                or access["resource_class"] not in RESTRICTED_RESOURCES):
+        if (change is None or access["username"] != change["username"]
+                or access["resource_class"] not in RESTRICTED_RESOURCES):
             continue
         elapsed = (_time(access) - _time(change)).total_seconds()
         if 0 < elapsed <= time_window_seconds and access["authorization_decision"] == "allowed":
