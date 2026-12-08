@@ -41,6 +41,7 @@ STORE_NAME = "persistent-detection-evidence"
 MAX_ENVELOPE_BYTES = 2_000_000
 MAX_EVENTS = 20_000
 MAX_RECORDS = 2_000
+MAX_JSON_DEPTH = 64
 
 
 class EvidenceStoreError(ValueError):
@@ -121,13 +122,34 @@ def _unique_pairs(pairs):
     return result
 
 
-def _unique_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON object key")
-        result[key] = value
-    return result
+def _validate_json_nesting(serialized: str) -> None:
+    """Reject excessive JSON nesting before invoking the recursive JSON parser."""
+    if not isinstance(serialized, str):
+        raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed")
+    depth = 0
+    in_string = False
+    escaped = False
+    for character in serialized:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise EvidenceStoreIntegrityError("Evidence envelope JSON nesting exceeds the supported limit")
+        elif character in "]}":
+            depth -= 1
+            if depth < 0:
+                raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed")
+    if in_string or depth != 0:
+        raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed")
 
 
 def _canonical_json(value: Any) -> str:
@@ -524,9 +546,14 @@ def get_detection_evidence_set(database_path: str | Path, evidence_set_id: str) 
             raise EvidenceStoreIntegrityError("Evidence set is not finalized")
         if row["envelope_json"] is None or len(row["envelope_json"].encode("utf-8")) > MAX_ENVELOPE_BYTES:
             raise EvidenceStoreIntegrityError("Evidence envelope is missing or oversized")
+        _validate_json_nesting(row["envelope_json"])
         try:
-            envelope = json.loads(row["envelope_json"], object_pairs_hook=_unique_pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")) )
-        except (json.JSONDecodeError, TypeError):
+            envelope = json.loads(
+                row["envelope_json"],
+                object_pairs_hook=_unique_pairs,
+                parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")),
+            )
+        except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
             raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed") from None
         _validate_envelope(envelope)
         if _canonical_json(envelope) != row["envelope_json"]:
