@@ -132,7 +132,18 @@ def normalize_v2_events(events: Any) -> list[dict[str, Any]]:
 
     session_events: dict[str, list[dict[str, Any]]] = {}
     session_owners: dict[str, str] = {}
+    unique_references: set[tuple[str, str]] = set()
     for event in normalized:
+        if event["event_type"] == "role_change_attempted":
+            reference_key = ("request_ref", event["request_ref"])
+            if reference_key in unique_references:
+                raise ValueError("Duplicate role-change request reference")
+            unique_references.add(reference_key)
+        if event["event_type"] == "role_changed":
+            reference_key = ("change_ref", event["change_ref"])
+            if reference_key in unique_references:
+                raise ValueError("Duplicate completed role-change reference")
+            unique_references.add(reference_key)
         if "session_ref" not in event:
             continue
         ref = event["session_ref"]
