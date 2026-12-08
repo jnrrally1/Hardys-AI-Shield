@@ -84,7 +84,7 @@ class CanonicalBatchSerializationTests(unittest.TestCase):
             canonical_batch_bytes(BATCH_ID, [dict(row, unexpected="field")])
 
     def test_noncanonical_batch_identifiers_are_rejected(self):
-        for value in ("not-a-uuid", BATCH_ID.upper(), "", None):
+        for value in ("not-a-uuid", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "", None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 canonical_batch_bytes(value, [])
 
