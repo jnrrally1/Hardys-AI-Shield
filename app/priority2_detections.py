@@ -25,6 +25,9 @@ _MESSAGES = {
     "API-006": "An API request carried an unexpected or malformed synthetic parameter-profile classification; no parameter values are retained.",
     "API-007": "An API request produced a server-error or unexpected response classification.",
     "API-008": "One simulated source accessed multiple distinct fictional target accounts within the configured window.",
+    "API-009": "A fictional API client received repeated explicit rate-limit decisions within the configured window.",
+    "API-010": "An API request was authorized despite a missing or invalid authentication classification; this is an inconsistency indicator, not proof of bypass.",
+    "DATA-001": "A fictional account read an unusually large synthetic record volume in one data category within the configured window.",
 }
 
 
@@ -544,5 +547,127 @@ def detect_api_account_switching(
             "distinct_target_count": len(targets),
             "target_usernames": targets,
             "minimum_targets": minimum_targets,
+        })
+    return alerts
+
+
+
+def detect_api_rate_limit_violations(
+    events: Any, minimum_limited: int = 5, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """API-009: repeated explicit rate-limit outcomes per account/source pair."""
+    if type(minimum_limited) is not int or not 2 <= minimum_limited <= 10_000:
+        raise ValueError("minimum_limited must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if event["event_type"] == "api_request_observed" and event["rate_limit_decision"] == "limited":
+            grouped.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    alerts = []
+    for (username, source), members in sorted(grouped.items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_limited:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-009", "rule": RULES["API-009"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-009"]["severity"], "message": _MESSAGES["API-009"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "simulated_source_id": source, "minimum_count": minimum_limited,
+        })
+    return alerts
+
+
+def detect_api_authentication_bypass_indicators(events: Any) -> list[dict[str, Any]]:
+    """API-010: authorization allowed despite missing/invalid authentication."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert(
+            "API-010", event,
+            authentication_decision=event["authentication_decision"],
+            authorization_decision=event["authorization_decision"],
+        )
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "api_request_observed"
+        and event["authentication_decision"] in {"missing", "invalid"}
+        and event["authorization_decision"] == "allowed"
+    ]
+
+
+def _best_data_read_window(
+    events: list[dict[str, Any]], seconds: int,
+) -> tuple[list[dict[str, Any]], datetime, int] | None:
+    ordered = sorted(events, key=lambda item: (item["timestamp"], item["event_id"]))
+    endpoints = sorted({
+        datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+        for item in ordered
+    })
+    candidates = []
+    for endpoint in endpoints:
+        start = endpoint - timedelta(seconds=seconds)
+        members = [
+            item for item in ordered
+            if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+        ]
+        total = sum(item["record_count"] for item in members)
+        candidates.append((total, len(members), endpoint, members))
+    if not candidates:
+        return None
+    total, _, endpoint, members = min(
+        candidates,
+        key=lambda item: (
+            -item[0], -item[1], item[2],
+            tuple(event["event_id"] for event in item[3]),
+        ),
+    )
+    return members, endpoint, total
+
+
+def detect_excessive_data_record_access(
+    events: Any, minimum_record_count: int = 1000,
+    time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """DATA-001: aggregate allowed synthetic reads per account/source/category."""
+    if type(minimum_record_count) is not int or not 1 <= minimum_record_count <= 1_000_000:
+        raise ValueError("minimum_record_count must be an integer from 1 through 1000000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "read"
+                and event["authorization_decision"] == "allowed"):
+            key = (event["username"], event["simulated_source_id"], event["record_category"])
+            grouped.setdefault(key, []).append(event)
+    alerts = []
+    for (username, source, category), members in sorted(grouped.items()):
+        best = _best_data_read_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, total = best
+        if total < minimum_record_count:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "DATA-001", "rule": RULES["DATA-001"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["DATA-001"]["severity"], "message": _MESSAGES["DATA-001"],
+            "operation_ref": representative["operation_ref"],
+            "record_category": category, "simulated_source_id": source,
+            "record_count_total": total, "minimum_record_count": minimum_record_count,
         })
     return alerts
