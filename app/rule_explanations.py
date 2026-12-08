@@ -126,7 +126,10 @@ def _matches_replayed_alert(alert: dict[str, Any], replayed: dict[str, Any]) -> 
 def _semantic_signature(alert: dict[str, Any], events_by_id: dict[str, dict[str, Any]]) -> tuple[Any, ...]:
     """Identity of a validated alert that intentionally excludes alert_id."""
     rule_id = alert["rule_id"]
-    event_ids = tuple(alert["related_event_ids"])
+    # Event-list order is presentation detail for duplicate grouping. The
+    # rule-specific metadata below retains meaningful distinctions (including
+    # ACCOUNT-003's explicit lock event ID).
+    event_ids = tuple(sorted(alert["related_event_ids"]))
     common: tuple[Any, ...] = (
         rule_id, event_ids, alert["username"].strip().casefold(),
         alert["detection_timestamp"], alert["severity"],
