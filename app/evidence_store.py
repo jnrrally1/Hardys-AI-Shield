@@ -111,6 +111,15 @@ TRIGGERS = {
 }
 
 
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _canonical_json(value: Any) -> str:
     try:
         return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
@@ -277,19 +286,15 @@ def _make_envelope(batch_id: str, batch_digest: str, events: list[dict[str, Any]
                    baselines: Any) -> dict[str, Any]:
     config_digest = _domain_digest("ug-ienabler-ai-shield/configuration", CONFIG_CANONICALIZATION, configuration)
     config_id = _snapshot_id("config-v1", config_digest)
-    baseline_binding = None
-    baseline_digest = None
-    baseline_id = None
-    if any(record.get("rule_id") == "AUTH-003" for record in evidence_records):
-        baseline_digest = _domain_digest("ug-ienabler-ai-shield/baseline", BASELINE_CANONICALIZATION, baselines)
-        baseline_id = _snapshot_id("baseline-v1", baseline_digest)
-        baseline_binding = {
-            "schema_version": 1,
-            "canonicalization_version": BASELINE_CANONICALIZATION,
-            "snapshot_id": baseline_id,
-            "digest": baseline_digest,
-            "content": baselines,
-        }
+    baseline_digest = _domain_digest("ug-ienabler-ai-shield/baseline", BASELINE_CANONICALIZATION, baselines)
+    baseline_id = _snapshot_id("baseline-v1", baseline_digest)
+    baseline_binding = {
+        "schema_version": 1,
+        "canonicalization_version": BASELINE_CANONICALIZATION,
+        "snapshot_id": baseline_id,
+        "digest": baseline_digest,
+        "content": baselines,
+    }
     ordered_events = sorted(events, key=lambda item: (item["timestamp"], item["event_id"]))
     envelope = {
         "contract": {
@@ -377,18 +382,14 @@ def _validate_envelope(envelope: Any) -> None:
     if config["digest"] != expected_config_digest or config["snapshot_id"] != _snapshot_id("config-v1", expected_config_digest):
         raise EvidenceStoreIntegrityError("Configuration snapshot digest mismatch")
     baseline = envelope["baseline_binding"]
-    if baseline is None:
-        if any(record.get("rule_id") == "AUTH-003" for record in envelope["evidence_records"]):
-            raise EvidenceStoreIntegrityError("AUTH-003 evidence requires a captured baseline")
-    else:
-        if not isinstance(baseline, dict) or set(baseline) != {"schema_version", "canonicalization_version", "snapshot_id", "digest", "content"}:
-            raise EvidenceStoreIntegrityError("Baseline binding is malformed")
-        if baseline["schema_version"] != 1 or baseline["canonicalization_version"] != BASELINE_CANONICALIZATION:
-            raise EvidenceStoreIntegrityError("Baseline version is unsupported")
-        _validate_baseline(baseline["content"], config["content"]["AUTH-003"]["baseline_version"])
-        expected_baseline_digest = _domain_digest("ug-ienabler-ai-shield/baseline", BASELINE_CANONICALIZATION, baseline["content"])
-        if baseline["digest"] != expected_baseline_digest or baseline["snapshot_id"] != _snapshot_id("baseline-v1", expected_baseline_digest):
-            raise EvidenceStoreIntegrityError("Baseline snapshot digest mismatch")
+    if not isinstance(baseline, dict) or set(baseline) != {"schema_version", "canonicalization_version", "snapshot_id", "digest", "content"}:
+        raise EvidenceStoreIntegrityError("Baseline binding is malformed")
+    if baseline["schema_version"] != 1 or baseline["canonicalization_version"] != BASELINE_CANONICALIZATION:
+        raise EvidenceStoreIntegrityError("Baseline version is unsupported")
+    _validate_baseline(baseline["content"], config["content"]["AUTH-003"]["baseline_version"])
+    expected_baseline_digest = _domain_digest("ug-ienabler-ai-shield/baseline", BASELINE_CANONICALIZATION, baseline["content"])
+    if baseline["digest"] != expected_baseline_digest or baseline["snapshot_id"] != _snapshot_id("baseline-v1", expected_baseline_digest):
+        raise EvidenceStoreIntegrityError("Baseline snapshot digest mismatch")
     expected_digest = _domain_digest(
         "ug-ienabler-ai-shield/evidence-envelope", EVIDENCE_CANONICALIZATION,
         {key: value for key, value in envelope.items() if key != "evidence_digest"},
@@ -496,7 +497,7 @@ def get_detection_evidence_set(database_path: str | Path, evidence_set_id: str) 
         if row["envelope_json"] is None or len(row["envelope_json"].encode("utf-8")) > MAX_ENVELOPE_BYTES:
             raise EvidenceStoreIntegrityError("Evidence envelope is missing or oversized")
         try:
-            envelope = json.loads(row["envelope_json"])
+            envelope = json.loads(row["envelope_json"], object_pairs_hook=_unique_pairs)
         except (json.JSONDecodeError, TypeError):
             raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed") from None
         _validate_envelope(envelope)
@@ -508,11 +509,11 @@ def get_detection_evidence_set(database_path: str | Path, evidence_set_id: str) 
                 or row["envelope_digest"] != envelope["evidence_digest"]):
             raise EvidenceStoreIntegrityError("Evidence row bindings disagree with the envelope")
         config_row = connection.execute("SELECT * FROM evidence_config_snapshots WHERE snapshot_id=?", (row["config_snapshot_id"],)).fetchone()
-        if config_row is None or config_row["canonical_json"] != _canonical_json(envelope["configuration_binding"]["content"]):
+        if (config_row is None or config_row["canonical_json"] != _canonical_json(envelope["configuration_binding"]["content"]) or config_row["digest"] != envelope["configuration_binding"]["digest"] or config_row["canonicalization_version"] != CONFIG_CANONICALIZATION):
             raise EvidenceStoreIntegrityError("Persisted configuration snapshot is missing or changed")
         if row["baseline_snapshot_id"]:
             baseline_row = connection.execute("SELECT * FROM evidence_baseline_snapshots WHERE snapshot_id=?", (row["baseline_snapshot_id"],)).fetchone()
-            if baseline_row is None or baseline_row["canonical_json"] != _canonical_json(envelope["baseline_binding"]["content"]):
+            if (baseline_row is None or baseline_row["canonical_json"] != _canonical_json(envelope["baseline_binding"]["content"]) or baseline_row["digest"] != envelope["baseline_binding"]["digest"] or baseline_row["canonicalization_version"] != BASELINE_CANONICALIZATION):
                 raise EvidenceStoreIntegrityError("Persisted baseline snapshot is missing or changed")
         return envelope
     finally:
@@ -556,7 +557,7 @@ def verify_detection_evidence_set(database_path: str | Path, evidence_set_id: st
                     "replay_status": replay.get("replay_status"),
                     "event_batch_integrity": "matched", "evidence_integrity": "matched",
                     "configuration_integrity": "matched",
-                    "baseline_integrity": "matched" if baseline is not None else "not_applicable",
+                    "baseline_integrity": "matched",
                     "external_batch_comparison": external,
                     "authenticity": "unavailable", "authorization": "unavailable",
                     "provenance": "not_established", "reason_codes": replay.get("reason_codes", [])}
