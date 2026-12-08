@@ -358,12 +358,20 @@ def _validate_envelope(envelope: Any) -> None:
     if not isinstance(envelope["event_snapshot"], dict) or set(envelope["event_snapshot"]) != {"event_count", "events"}:
         raise EvidenceStoreIntegrityError("Evidence event snapshot is malformed")
     events = envelope["event_snapshot"]["events"]
-    if not isinstance(events, list) or len(events) > MAX_EVENTS or envelope["event_snapshot"]["event_count"] != len(events):
+    if (not isinstance(events, list) or len(events) > MAX_EVENTS
+            or type(envelope["event_snapshot"]["event_count"]) is not int
+            or envelope["event_snapshot"]["event_count"] != len(events)):
         raise EvidenceStoreIntegrityError("Evidence event snapshot count is invalid")
-    if envelope["decision"] != {
-        "rule_ids": sorted({r.get("rule_id") for r in envelope["evidence_records"] if isinstance(r, dict)}),
-        "record_count": len(envelope["evidence_records"]),
-    }:
+    normalized_events = normalize_events(events)
+    if normalized_events != sorted(normalized_events, key=lambda item: (item["timestamp"], item["event_id"])):
+        raise EvidenceStoreIntegrityError("Evidence events are not in canonical batch order")
+    if any(event["simulated"] is not True for event in normalized_events):
+        raise EvidenceStoreIntegrityError("Evidence store accepts simulated events only")
+    if (type(envelope["decision"].get("record_count")) is not int
+            or envelope["decision"] != {
+                "rule_ids": sorted({r.get("rule_id") for r in envelope["evidence_records"] if isinstance(r, dict)}),
+                "record_count": len(envelope["evidence_records"]),
+            }):
         raise EvidenceStoreIntegrityError("Evidence decision summary is inconsistent")
     batch = envelope["batch_binding"]
     if not isinstance(batch, dict) or set(batch) != {
@@ -430,7 +438,11 @@ def persist_detection_evidence_set(database_path: str | Path, batch_database_pat
     source_digest = calculate_batch_digest(canonical_id, events)
     if source_digest != batch["event_digest"]:
         raise EvidenceStoreError("Source batch digest changed during evidence preparation")
-    envelope = _make_envelope(canonical_id, source_digest, events, list(evidence_records), config, baselines)
+    canonical_records = sorted(
+        list(evidence_records),
+        key=lambda record: (record["rule_id"], record["detected_at"], record["scope"]["id"], record["event_refs"]),
+    )
+    envelope = _make_envelope(canonical_id, source_digest, events, canonical_records, config, baselines)
     _validate_envelope(envelope)
     envelope_json = _canonical_json(envelope)
     if len(envelope_json.encode("utf-8")) > MAX_ENVELOPE_BYTES:
@@ -512,6 +524,8 @@ def get_detection_evidence_set(database_path: str | Path, evidence_set_id: str) 
         except (json.JSONDecodeError, TypeError):
             raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed") from None
         _validate_envelope(envelope)
+        if _canonical_json(envelope) != row["envelope_json"]:
+            raise EvidenceStoreIntegrityError("Evidence envelope is not stored in canonical form")
         if (row["evidence_set_id"] != "evidence-v2:" + envelope["evidence_digest"]
                 or row["batch_id"] != envelope["batch_binding"]["batch_id"]
                 or row["batch_digest"] != envelope["batch_binding"]["event_digest"]
