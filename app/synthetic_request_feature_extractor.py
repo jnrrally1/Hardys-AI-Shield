@@ -20,7 +20,8 @@ _SCRIPT = re.compile(r"<\s*script\b", re.IGNORECASE)
 _EVENT_HANDLER = re.compile(r"\bon[a-z]{3,20}\s*=", re.IGNORECASE)
 _TRAVERSAL = re.compile(r"(?:\.\.[/\\]|%2e%2e(?:%2f|/))", re.IGNORECASE)
 _INCLUDE = re.compile(r"(?:file|include|template)=[^&]{1,120}", re.IGNORECASE)
-_SHELL = re.compile(r"(?:;|&&|\|\|)\s*(?:id|whoami|uname)\b|\$\(", re.IGNORECASE)
+_SHELL_CONTROL = re.compile(r"(?:;|&&|\\|\\|)\\s*(?:id|whoami|uname)\\b", re.IGNORECASE)
+_SHELL_SUBSTITUTION = re.compile(r"\\$\\(", re.IGNORECASE)
 _BAD_PERCENT = re.compile(r"%(?![0-9a-f]{2})", re.IGNORECASE)
 
 _SAMPLE_FIELDS = frozenset({
@@ -68,8 +69,10 @@ def extract_synthetic_request_features(record: Any) -> dict[str, Any]:
         features.append("parent_directory_segment_observed")
     if _INCLUDE.search(sample):
         features.append("include_target_shape_observed")
-    if _SHELL.search(sample):
-        features.extend(("shell_control_operator_observed", "shell_substitution_shape_observed"))
+    if _SHELL_CONTROL.search(sample):
+        features.append("shell_control_operator_observed")
+    if _SHELL_SUBSTITUTION.search(sample):
+        features.append("shell_substitution_shape_observed")
     if _BAD_PERCENT.search(sample):
         features.append("invalid_percent_encoding_observed")
 
