@@ -48,9 +48,9 @@ DATA_CLASSES = frozenset({
     "registration_record", "aggregate_report",
 })
 COUNT_BUCKETS = frozenset({1, 10, 100, 1000, 10000})
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
-_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")
-_EXPORT_REF = re.compile(r"SIMEXPORT-(?!0000)[0-9]{4}\\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+_EXPORT_REF = re.compile(r"SIMEXPORT-(?!0000)[0-9]{4}\Z")
 
 
 class WebApiDataContractError(ValueError):
