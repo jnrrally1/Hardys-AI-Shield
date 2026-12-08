@@ -382,8 +382,8 @@ def detect_synthetic_token_reference_reuse(
         raise ValueError("minimum_distinct_usernames must be an integer from 2 through 5")
     if type(minimum_distinct_sources) is not int or not 2 <= minimum_distinct_sources <= 3:
         raise ValueError("minimum_distinct_sources must be an integer from 2 through 3")
-    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 86_400:
-        raise ValueError("time_window_seconds must be an integer from 1 through 86400")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
     batch = normalize_v3_events(events)
     by_token: dict[str, list[dict[str, Any]]] = {}
     for event in batch:
