@@ -37,10 +37,10 @@ RESOURCE_CLASSES = frozenset({
 PRIVILEGED_ACTIONS = frozenset({
     "role_assignment", "permission_update", "account_unlock", "configuration_read",
 })
-_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\\Z")
-_REFERENCE = re.compile(r"SIMREF-[a-z0-9]{8,32}\\Z")
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
-_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")
+_SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\Z")
+_REFERENCE = re.compile(r"SIMREF-[a-z0-9]{8,32}\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
 
 def _utc(value: Any) -> datetime:
