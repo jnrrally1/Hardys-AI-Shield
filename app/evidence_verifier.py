@@ -65,9 +65,11 @@ def _validate_configuration(configuration: Any) -> dict[str, dict[str, int]]:
         normalized = dict(values)
         for field, value in normalized.items():
             maximum = 100 if field in {"threshold", "minimum_failures"} and rule_id.startswith("ACCOUNT-") else None
-            if field == "window_seconds" and rule_id.startswith("ACCOUNT-"):
-                maximum = 86400
             _positive_int(value, field, maximum)
+            if rule_id.startswith("ACCOUNT-") and field in {"threshold", "minimum_failures"} and value < 2:
+                raise EvidenceVerificationError("Account-rule threshold is below its registered minimum")
+            if field == "window_seconds" and rule_id.startswith("ACCOUNT-") and value > 86400:
+                raise EvidenceVerificationError("Account-rule window exceeds its registered maximum")
         if rule_id == "AUTH-002" and normalized["minimum_distinct_accounts"] < 3:
             raise EvidenceVerificationError("AUTH-002 minimum distinct accounts must be at least three")
         if rule_id == "AUTH-003" and normalized["baseline_version"] != 1:
