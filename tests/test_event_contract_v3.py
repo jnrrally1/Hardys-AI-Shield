@@ -128,7 +128,7 @@ class EventContractV3Tests(unittest.TestCase):
 
     def test_rejects_duplicate_event_ids_and_unique_references(self):
         with self.assertRaises(ValueError):
-            normalize_v3_events([web(), {**web(), "request_ref": "SIMREF-request002"}])
+            normalize_v3_events([web(), web(6, request_ref="SIMREF-request001")])
         with self.assertRaises(ValueError):
             normalize_v3_events([data_access(), {**data_export(), "operation_ref": "SIMREF-operation003"}])
         with self.assertRaises(ValueError):
