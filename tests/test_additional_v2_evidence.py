@@ -131,6 +131,22 @@ class AdditionalV2EvidenceVerifierTests(unittest.TestCase):
         self.assertEqual(result["verified_alert_count"], len(alerts))
         self.assertEqual(result["contract_version"], "additional-evidence-v2")
 
+    def test_v2_alert_contract_rejects_inconsistent_threshold_metadata(self):
+        alerts = detect_all(complete_batch())
+        for alert in alerts:
+            if alert["rule_id"] == "SESSION-001":
+                changed = dict(alert, active_session_count=alert["maximum_active_sessions"])
+                with self.assertRaises(AdditionalV2ContractError):
+                    validate_v2_alert("SESSION-001", changed)
+            if alert["rule_id"] == "SESSION-003":
+                changed = dict(alert, churned_session_count=alert["minimum_sessions"] - 1)
+                with self.assertRaises(AdditionalV2ContractError):
+                    validate_v2_alert("SESSION-003", changed)
+            if alert["rule_id"] == "PRIV-003":
+                changed = dict(alert, baseline_version=2)
+                with self.assertRaises(AdditionalV2ContractError):
+                    validate_v2_alert("PRIV-003", changed)
+
     def test_replay_rejects_tampered_finding(self):
         events = complete_batch()
         alerts = detect_all(events)
