@@ -38,7 +38,7 @@ def detect_failed_login_then_success(
         end = _instant(success)
         start = end - timedelta(seconds=time_window_seconds)
         prior = [e for e in failures.get(success["username"], [])
-                 if start <= _instant(e) < end]
+                 if 0 < (end - _instant(e)).total_seconds() <= time_window_seconds]
         if len(prior) < minimum_failures:
             continue
         prior.sort(key=lambda e: (e["timestamp"], e["event_id"]))
