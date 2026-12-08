@@ -13,6 +13,7 @@ def record(features=None, **overrides):
         "username": "fictional_user_01",
         "simulated_source_id": "sim_src_01",
         "timestamp": "2026-01-01T10:00:00Z",
+        "simulated": True,
         "request_ref": "SIMREF-request0001",
         "endpoint_class": "login",
         "http_method": "POST",
