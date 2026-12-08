@@ -1,6 +1,7 @@
-"""Independent replay verifier for Priority 2 WEB-001 through WEB-009."""
+"""Independent replay verifier for Priority 2 WEB-001 through WEB-010 and API-001 through API-002."""
 
 import json
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.event_contract_v3 import normalize_v3_events
@@ -19,6 +20,9 @@ _MESSAGES = {
     "WEB-007": "A synthetic web request was classified as using an unusual or nonexistent path category; this may be a probing indicator, not proof of enumeration.",
     "WEB-008": "A synthetic web request targeted an endpoint category classified as restricted; this does not establish successful access.",
     "WEB-009": "A synthetic web request used a method outside the documented synthetic endpoint-method policy.",
+    "WEB-010": "A synthetic web request had malformed request metadata or an unexpected response classification.",
+    "API-001": "One fictional API account and simulated source produced an unusually high request count in a short window.",
+    "API-002": "One fictional API account and simulated source accessed many distinct API endpoint classes in a short window.",
 }
 
 
@@ -60,6 +64,12 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             matches.append(("WEB-009", {
                 "http_method": event["http_method"], "method_policy_version": 1,
             }))
+        if (event["request_shape"] == "malformed"
+                or event["response_class"] in {"unexpected", "unexpected_shape"}):
+            matches.append(("WEB-010", {
+                "request_shape": event["request_shape"],
+                "response_class": event["response_class"],
+            }))
         if event["origin_class"] in {"cross_site", "missing"} and event["csrf_decision"] in {"failed", "missing"}:
             matches.append(("WEB-003", {
                 "origin_class": event["origin_class"],
@@ -81,6 +91,82 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "endpoint_class": event["endpoint_class"],
                 **extra,
             })
+
+    api_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed":
+            api_groups.setdefault(
+                (event["username"], event["simulated_source_id"]), []
+            ).append(event)
+
+    for (username, source), members in sorted(api_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        # Independent replay for API-001: strongest inclusive 60-second request-count window.
+        count_candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=60)
+            window_events = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            count_candidates.append((len(window_events), endpoint, window_events))
+        if count_candidates:
+            count, endpoint, selected = min(
+                count_candidates,
+                key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])),
+            )
+            if count >= 20:
+                representative = selected[-1]
+                spec = RULES["API-001"]
+                expected.append({
+                    "rule_id": "API-001", "rule": spec["name"],
+                    "username": username, "count": count,
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 60, "severity": spec["severity"],
+                    "message": _MESSAGES["API-001"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "simulated_source_id": source, "minimum_count": 20,
+                })
+
+        # Independent replay for API-002: strongest inclusive 300-second distinct-endpoint window.
+        endpoint_candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            window_events = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            distinct = len({item["endpoint_class"] for item in window_events})
+            endpoint_candidates.append((distinct, len(window_events), endpoint, window_events))
+        if endpoint_candidates:
+            distinct, _, endpoint, selected = min(
+                endpoint_candidates,
+                key=lambda item: (
+                    -item[0], -item[1], item[2],
+                    tuple(row["event_id"] for row in item[3]),
+                ),
+            )
+            if distinct >= 5:
+                representative = selected[-1]
+                endpoint_classes = sorted({row["endpoint_class"] for row in selected})
+                spec = RULES["API-002"]
+                expected.append({
+                    "rule_id": "API-002", "rule": spec["name"],
+                    "username": username, "count": len(selected),
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["API-002"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "simulated_source_id": source,
+                    "distinct_endpoint_count": distinct,
+                    "endpoint_classes": endpoint_classes, "minimum_endpoints": 5,
+                })
     return expected
 
 
