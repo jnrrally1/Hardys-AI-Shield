@@ -20,8 +20,8 @@ _SCRIPT = re.compile(r"<\s*script\b", re.IGNORECASE)
 _EVENT_HANDLER = re.compile(r"\bon[a-z]{3,20}\s*=", re.IGNORECASE)
 _TRAVERSAL = re.compile(r"(?:\.\.[/\\]|%2e%2e(?:%2f|/))", re.IGNORECASE)
 _INCLUDE = re.compile(r"(?:file|include|template)=[^&]{1,120}", re.IGNORECASE)
-_SHELL_CONTROL = re.compile(r"(?:;|&&|\\|\\|)\\s*(?:id|whoami|uname)\\b", re.IGNORECASE)
-_SHELL_SUBSTITUTION = re.compile(r"\\$\\(", re.IGNORECASE)
+_SHELL_CONTROL = re.compile(r"(?:;|&&|\|\|)\s*(?:id|whoami|uname)\b", re.IGNORECASE)
+_SHELL_SUBSTITUTION = re.compile(r"\$\(", re.IGNORECASE)
 _BAD_PERCENT = re.compile(r"%(?![0-9a-f]{2})", re.IGNORECASE)
 
 _SAMPLE_FIELDS = frozenset({
