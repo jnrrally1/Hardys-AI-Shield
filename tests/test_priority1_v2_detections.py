@@ -65,11 +65,11 @@ class Priority1V2DetectionTests(unittest.TestCase):
 
     def test_priv001_only_explicit_denials_trigger(self):
         denied = common(40, "role_change_attempted",
-                        target_username="fictional_user_01", actor_username="fictional_user_02",
+                        request_ref="SIMREF-request0001", target_username="fictional_user_01", actor_username="fictional_user_02",
                         role_before="student", role_requested="administrator",
                         authorization_decision="denied")
         allowed = common(41, "role_change_attempted", 1,
-                         target_username="fictional_user_01", actor_username="fictional_user_02",
+                         request_ref="SIMREF-request0002", target_username="fictional_user_01", actor_username="fictional_user_02",
                          role_before="student", role_requested="administrator",
                          authorization_decision="allowed")
         alerts = detect_unauthorized_role_change_attempts([denied, allowed])
@@ -110,8 +110,8 @@ class Priority1V2DetectionTests(unittest.TestCase):
             session(80, "session_created", 80, 0),
             session(81, "session_expired", 80, 1),
             session(82, "session_activity", 80, 2),
-            common(83, "role_change_attempted", actor_role="staff",
-                   target_username="fictional_user_01", actor_username="fictional_user_02",
+            common(83, "role_change_attempted",
+                   request_ref="SIMREF-request0003", target_username="fictional_user_01", actor_username="fictional_user_02",
                    role_before="student", role_requested="administrator",
                    authorization_decision="denied"),
             common(84, "privileged_action", actor_role="student",
