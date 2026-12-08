@@ -64,10 +64,15 @@ def _normalise(envelopes: Any) -> list[dict[str, Any]]:
         timestamp = _timestamp(alert["detection_timestamp"])
         payload = deepcopy(alert)
         identity = {"contract_version": contract, "rule_id": rule_id,
-                    "event_ids": sorted(refs), "detection_timestamp": timestamp.isoformat()}
-        fingerprint = hashlib.sha256(
-            json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
+                    "event_ids": sorted(refs), "detection_timestamp": timestamp.isoformat(),
+                    "alert_payload": payload}
+        try:
+            canonical_identity = json.dumps(
+                identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+            )
+        except (TypeError, ValueError) as exc:
+            raise AlertOverlapError("Alert payload must contain JSON-compatible values") from exc
+        fingerprint = hashlib.sha256(canonical_identity.encode("utf-8")).hexdigest()
         records.append({"contract_version": contract, "rule_id": rule_id,
                         "event_ids": sorted(refs), "timestamp": timestamp,
                         "alert": payload, "fingerprint": fingerprint})
