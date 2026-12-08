@@ -32,20 +32,20 @@ EVENT_FIELDS = {
     "monitoring_alert_observed": frozenset({"alert_fingerprint"}),
 }
 _REF_PATTERNS = {
-    "service_ref": re.compile(r"SIMSERVICE-[a-z0-9]{8,24}\\Z"),
-    "dependency_ref": re.compile(r"SIMDEP-[a-z0-9]{8,24}\\Z"),
-    "queue_ref": re.compile(r"SIMQUEUE-[a-z0-9]{8,24}\\Z"),
-    "artifact_ref": re.compile(r"SIMART-[a-z0-9]{8,24}\\Z"),
-    "baseline_ref": re.compile(r"SIMBASE-[a-z0-9]{8,24}\\Z"),
-    "stream_ref": re.compile(r"SIMSTREAM-[a-z0-9]{8,24}\\Z"),
-    "evidence_ref": re.compile(r"SIMEVID-[a-z0-9]{8,24}\\Z"),
-    "policy_ref": re.compile(r"SIMPOL-[a-z0-9]{8,24}\\Z"),
-    "telemetry_source_ref": re.compile(r"SIMTEL-[a-z0-9]{8,24}\\Z"),
-    "alert_fingerprint": re.compile(r"SIMALERT-[a-z0-9]{8,24}\\Z"),
+    "service_ref": re.compile(r"SIMSERVICE-[a-z0-9]{8,24}\Z"),
+    "dependency_ref": re.compile(r"SIMDEP-[a-z0-9]{8,24}\Z"),
+    "queue_ref": re.compile(r"SIMQUEUE-[a-z0-9]{8,24}\Z"),
+    "artifact_ref": re.compile(r"SIMART-[a-z0-9]{8,24}\Z"),
+    "baseline_ref": re.compile(r"SIMBASE-[a-z0-9]{8,24}\Z"),
+    "stream_ref": re.compile(r"SIMSTREAM-[a-z0-9]{8,24}\Z"),
+    "evidence_ref": re.compile(r"SIMEVID-[a-z0-9]{8,24}\Z"),
+    "policy_ref": re.compile(r"SIMPOL-[a-z0-9]{8,24}\Z"),
+    "telemetry_source_ref": re.compile(r"SIMTEL-[a-z0-9]{8,24}\Z"),
+    "alert_fingerprint": re.compile(r"SIMALERT-[a-z0-9]{8,24}\Z"),
 }
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
-_SHA256 = re.compile(r"[0-9a-f]{64}\\Z")
-_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 HEALTH_STATES = frozenset({"healthy", "degraded", "unhealthy", "unavailable"})
 RESOURCE_KINDS = frozenset({"cpu", "memory", "storage"})
 FAILURE_CODES = frozenset({"probe_failed", "timeout", "dependency_unavailable", "unexpected_state"})
