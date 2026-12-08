@@ -199,6 +199,7 @@ class PriorityOneV2DetectorTests(unittest.TestCase):
             {"baseline_version": True, "allowed_actions": baseline()["allowed_actions"]},
             {"baseline_version": 1, "allowed_actions": {**baseline()["allowed_actions"], "root": []}},
             {"baseline_version": 1, "allowed_actions": {**baseline()["allowed_actions"], "student": ["unknown"]}},
+            {"baseline_version": 1, "allowed_actions": {**baseline()["allowed_actions"], "student": [["nested"]]}},
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 detect_privileged_action_anomalies([action], bad)
