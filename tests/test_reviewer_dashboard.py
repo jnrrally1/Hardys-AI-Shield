@@ -196,6 +196,25 @@ class RuleExplanationTests(unittest.TestCase):
         self.assertEqual([item["status"] for item in results], ["duplicate", "duplicate"])
         self.assertTrue(all(not item["available"] for item in results))
 
+    def test_semantic_duplicates_with_reordered_contributor_ids_are_withheld(self):
+        scenario = next(item for item in VALID_SCENARIOS if item["expected_alerts"]["AUTH-001"])
+        alert = copy.deepcopy(run_all_detectors(scenario["events"])["AUTH-001"][0])
+        first = {**alert, "alert_id": "ALERT-ORDER-DUPLICATE-A"}
+        second = {
+            **alert,
+            "alert_id": "ALERT-ORDER-DUPLICATE-B",
+            "related_event_ids": list(reversed(alert["related_event_ids"])),
+        }
+        contexts = {
+            "ALERT-ORDER-DUPLICATE-A": scenario["events"],
+            "ALERT-ORDER-DUPLICATE-B": scenario["events"],
+        }
+        results = build_alert_explanations(
+            [first, second], scenario["events"], contexts
+        )
+        self.assertEqual([item["status"] for item in results], ["duplicate", "duplicate"])
+        self.assertTrue(all(not item["available"] for item in results))
+
     def test_legitimate_distinct_alerts_for_one_rule_remain_explainable(self):
         events = [
             {"event_id": "SIM-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-0001", "username": "fictional_user_01",
