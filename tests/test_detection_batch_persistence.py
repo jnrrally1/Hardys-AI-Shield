@@ -131,6 +131,35 @@ class PersistentBatchTests(unittest.TestCase):
         with self.assertRaises(BatchNotFound):
             get_detection_batch(self.path, BATCH_ID)
 
+    def test_finalized_source_events_alerts_and_links_are_immutable(self):
+        events = make_events()
+        alert = make_alert(events)
+        persist_detection_batch(self.path, BATCH_ID, events, [alert])
+        con = sqlite3.connect(self.path)
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "UPDATE security_events SET username='fictional_user_02' WHERE event_id=?",
+                    (events[0]["event_id"],),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "DELETE FROM alerts WHERE alert_id=?",
+                    (alert["alert_id"],),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "DELETE FROM alert_events WHERE alert_id=? AND event_id=?",
+                    (alert["alert_id"], events[0]["event_id"]),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "INSERT INTO alert_events(alert_id,event_id) VALUES(?,?)",
+                    (alert["alert_id"], "SIM-" + "f" * 32 + "-0000"),
+                )
+        finally:
+            con.close()
+
     def test_changed_persisted_event_is_detected_by_digest(self):
         events = make_events()
         persist_detection_batch(self.path, BATCH_ID, events, [make_alert(events)])
