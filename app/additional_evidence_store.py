@@ -41,11 +41,12 @@ class AdditionalEvidenceStoreError(ValueError):
 def _database_path(value: Any) -> Path:
     if value is None or not str(value).strip():
         raise AdditionalEvidenceStoreError("An explicit additional-evidence database path is required")
-    target = Path(value).expanduser().resolve(strict=False)
+    requested = Path(value).expanduser()
+    if requested.is_symlink():
+        raise AdditionalEvidenceStoreError("Symbolic-link database paths are not permitted")
+    target = requested.resolve(strict=False)
     if target == DEFAULT_DATABASE_PATH.resolve(strict=False):
         raise AdditionalEvidenceStoreError("The legacy default database path is not permitted")
-    if target.is_symlink():
-        raise AdditionalEvidenceStoreError("Symbolic-link database paths are not permitted")
     if not target.parent.is_dir():
         raise AdditionalEvidenceStoreError("The database parent directory must already exist")
     return target
