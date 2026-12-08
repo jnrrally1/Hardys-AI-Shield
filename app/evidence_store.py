@@ -297,7 +297,9 @@ def persist_detection_evidence_set(
     verify_evidence_database(evidence_database_path)
     connection = _readonly_connection(Path(evidence_database_path).expanduser())
     connection.close()
-    connection = sqlite3.connect(Path(evidence_database_path).expanduser())
+    connection = sqlite3.connect(
+        Path(evidence_database_path).expanduser().resolve().as_uri() + "?mode=rw", uri=True
+    )
     connection.execute("PRAGMA foreign_keys = ON")
     try:
         connection.execute("BEGIN IMMEDIATE")
@@ -383,6 +385,16 @@ def verify_persisted_evidence_set(
                     "evidence_integrity_status": "mismatch", "authenticity_status": "unavailable"}
         batch = envelope["batch_binding"]
         events = envelope["event_snapshot"]["events"]
+        if envelope["event_snapshot"]["event_count"] != len(events):
+            return {"status": "invalid", "reason": "event_snapshot_count_mismatch",
+                    "event_batch_integrity_status": "mismatch", "authenticity_status": "unavailable"}
+        event_row = connection.execute(
+            "SELECT * FROM evidence_event_snapshots WHERE batch_id=?", (row["batch_id"],)).fetchone()
+        if (event_row is None or event_row["canonical_json"] != _canonical(events).decode("utf-8")
+                or event_row["event_count"] != len(events)
+                or event_row["batch_digest"] != row["batch_digest"]):
+            return {"status": "invalid", "reason": "persisted_event_snapshot_mismatch",
+                    "event_batch_integrity_status": "mismatch", "authenticity_status": "unavailable"}
         if (batch["batch_id"] != row["batch_id"] or batch["event_digest"] != row["batch_digest"]
                 or calculate_batch_digest(row["batch_id"], events) != row["batch_digest"]):
             return {"status": "invalid", "reason": "event_batch_digest_mismatch",
@@ -390,7 +402,8 @@ def verify_persisted_evidence_set(
         config = envelope["configuration_binding"]
         config_row = connection.execute(
             "SELECT * FROM evidence_config_snapshots WHERE snapshot_id=?", (config["snapshot_id"],)).fetchone()
-        if config_row is None or config_row["canonical_json"] != _canonical(config["configuration"]).decode("utf-8"):
+        if (config_row is None or config_row["canonicalization_version"] != CONFIG_CANONICALIZATION_VERSION
+                or config_row["canonical_json"] != _canonical(config["configuration"]).decode("utf-8")):
             return {"status": "unverifiable", "reason": "configuration_snapshot_missing_or_changed",
                     "authenticity_status": "unavailable"}
         expected_config = _snapshot(config["configuration"], "ug-ienabler-ai-shield/configuration/v1")
@@ -402,7 +415,8 @@ def verify_persisted_evidence_set(
         if baseline_binding is not None:
             baseline_row = connection.execute(
                 "SELECT * FROM evidence_baseline_snapshots WHERE snapshot_id=?", (baseline_binding["snapshot_id"],)).fetchone()
-            if baseline_row is None or baseline_row["canonical_json"] != _canonical(baseline_binding["baseline"]).decode("utf-8"):
+            if (baseline_row is None or baseline_row["canonicalization_version"] != BASELINE_CANONICALIZATION_VERSION
+                    or baseline_row["canonical_json"] != _canonical(baseline_binding["baseline"]).decode("utf-8")):
                 return {"status": "unverifiable", "reason": "baseline_snapshot_missing_or_changed",
                         "authenticity_status": "unavailable"}
             expected_baseline = _snapshot(baseline_binding["baseline"], "ug-ienabler-ai-shield/baseline/v1")
@@ -440,7 +454,7 @@ def verify_persisted_evidence_set(
             "authorization_status": "unavailable", "provenance_status": "not_established",
             "evidence_set_id": evidence_set_id, "batch_id": row["batch_id"],
         }
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError, RecursionError):
         return {"status": "unverifiable", "reason": "stored_evidence_malformed",
                 "authenticity_status": "unavailable", "provenance_status": "not_established"}
     finally:
