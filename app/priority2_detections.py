@@ -446,6 +446,6 @@ def detect_api_role_privilege_violations(events: Any) -> list[dict[str, Any]]:
         )
         for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
         if event["event_type"] == "api_request_observed"
-        and event["endpoint_class"] in _API_ROLE_POLICY_V1
+        and event["actor_role"] in _API_ROLE_POLICY_V1
         and event["endpoint_class"] not in _API_ROLE_POLICY_V1[event["actor_role"]]
     ]
