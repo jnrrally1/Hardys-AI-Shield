@@ -94,6 +94,30 @@ class EvidenceStoreTests(unittest.TestCase):
         self.assertEqual(result["authorization"], "unavailable")
         self.assertEqual(result["provenance"], "not_established")
 
+    def test_persists_and_replays_complete_zero_alert_evidence_set(self):
+        quiet_events = [{
+            "event_id": f"SIM-{uuid.uuid4().hex}-0000",
+            "username": "fictional_user_01",
+            "event_type": "login_success",
+            "simulated_source_id": "sim_src_01",
+            "timestamp": "2026-01-15T09:00:00Z",
+            "simulated": True,
+        }]
+        quiet_batch_id = str(uuid.uuid4())
+        persist_detection_batch(self.batch_path, quiet_batch_id, quiet_events, [])
+        result = persist_detection_evidence_set(
+            self.evidence_path, self.batch_path, quiet_batch_id, [],
+            CONFIG, FICTIONAL_LOGIN_BASELINES_V1,
+        )
+        verified = verify_detection_evidence_set(
+            self.evidence_path, result["evidence_set_id"], self.batch_path
+        )
+        self.assertEqual(verified["status"], "verified_replay_internal_digests_only")
+        self.assertEqual(verified["replay_status"], "matched")
+        self.assertEqual(verified["record_count"], 0)
+        self.assertEqual(verified["event_count"], 1)
+        self.assertEqual(verified["external_batch_comparison"], "matched")
+
     def test_replay_remains_available_without_external_batch_store(self):
         result = verify_detection_evidence_set(self.evidence_path, self.evidence_set_id)
         self.assertEqual(result["replay_status"], "matched")
