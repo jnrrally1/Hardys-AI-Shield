@@ -12,7 +12,7 @@ from app.rule_contract import (
     format_account_rule_description,
     format_auth003_description,
 )
-from app.time_utils import subtract_window_clamped
+from app.time_utils import format_utc_timestamp, subtract_window_clamped
 
 
 def _positive_integer(
@@ -60,7 +60,7 @@ def detect_repeated_failed_logins(
             if count > highest_count:
                 highest_count = count
                 contributing_ids = [event_id for _, event_id in failures[left:right + 1]]
-                detection_timestamp = current.strftime("%Y-%m-%dT%H:%M:%SZ")
+                detection_timestamp = format_utc_timestamp(current)
         if highest_count >= threshold:
             alerts.append({
                 "rule_id": "AUTH-001",
@@ -136,7 +136,7 @@ def detect_multiple_account_failures(
             best_count = len({item[2] for item in best_events})
             usernames = sorted({item[2] for item in best_events})
             contributor_ids = [item[1] for item in best_events]
-            timestamp = best_timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+            timestamp = format_utc_timestamp(best_timestamp)
             description = (
                 f"{best_count} distinct fictional accounts had failed logins from "
                 f"simulated source {source_id} within {time_window_seconds} seconds."
@@ -279,7 +279,7 @@ def _detect_repeated_account_events(
             "rule_id": rule_id, "rule": rule_name, "username": username,
             "count": count, "threshold": threshold,
             "related_event_ids": event_ids,
-            "detection_timestamp": detected_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "detection_timestamp": format_utc_timestamp(detected_at),
             "time_window_seconds": time_window_seconds, "severity": severity,
             "description": description, "message": description,
         })
@@ -350,7 +350,7 @@ def detect_account_lock_after_auth_failures(
             "minimum_failures": minimum_failures,
             "failure_count": len(contributors), "lock_event_id": lock_id,
             "related_event_ids": event_ids,
-            "detection_timestamp": lock_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "detection_timestamp": format_utc_timestamp(lock_time),
             "time_window_seconds": time_window_seconds, "severity": "medium",
             "description": description, "message": description,
         })

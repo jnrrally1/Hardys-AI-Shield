@@ -37,7 +37,7 @@ from app.rule_contract import (
     parse_auth003_description,
     validate_auth003_alert_metadata,
 )
-from app.time_utils import subtract_window_clamped
+from app.time_utils import format_utc_timestamp, subtract_window_clamped
 
 
 class FreshDatabaseRequired(RuntimeError):
@@ -195,7 +195,7 @@ def _canonical_utc_instant(value: Any) -> datetime | None:
         parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
         return None
-    return parsed if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") == value else None
+    return parsed if format_utc_timestamp(parsed) == value else None
 
 
 def verified_simulated_alerts(
