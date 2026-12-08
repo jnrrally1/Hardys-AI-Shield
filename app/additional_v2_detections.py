@@ -113,12 +113,16 @@ def detect_session_churn(
             key=lambda e: (e["timestamp"], e["event_id"]),
         )
         candidates = []
+        created_by_ref = {
+            e["session_ref"]: e for e in records if e["event_type"] == "session_created"
+        }
         for endpoint_event in terminals:
             endpoint = _time(endpoint_event)
             start = endpoint - timedelta(seconds=time_window_seconds)
             members = [
                 e for e in terminals
                 if start <= _time(e) <= endpoint
+                and start <= _time(created_by_ref[e["session_ref"]]) <= endpoint
             ]
             sessions = sorted({e["session_ref"] for e in members})
             if len(sessions) >= minimum_sessions:
