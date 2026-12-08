@@ -252,9 +252,15 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 or alert["endpoint_class"] in role_policy.get(alert["actor_role"], set())):
             raise Priority2ContractError("Synthetic API role-policy mismatch metadata is invalid")
     elif rule_id == "API-006":
-        if alert["parameter_profile"] not in {"unexpected", "malformed"}:
+        if (not isinstance(alert["parameter_profile"], str)
+                or alert["parameter_profile"] not in {"unexpected", "malformed"}):
             raise Priority2ContractError("API parameter-profile anomaly metadata is invalid")
     elif rule_id == "API-007":
-        if alert["response_class"] not in {"server_error", "unexpected", "unexpected_shape"}:
+        if (not isinstance(alert["response_class"], str)
+                or alert["response_class"] not in {"server_error", "unexpected", "unexpected_shape"}):
             raise Priority2ContractError("API response anomaly metadata is invalid")
+    elif rule_id == "API-010":
+        if (alert["authentication_decision"] not in {"missing", "invalid"}
+                or alert["authorization_decision"] != "allowed"):
+            raise Priority2ContractError("API authentication-bypass indicator metadata is invalid")
     return dict(alert)
