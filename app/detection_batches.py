@@ -1,0 +1,341 @@
+"""Isolated schema-v3 detection-batch primitives.
+
+This module never selects the dashboard's default database. Every database
+operation requires an explicit path and uses a separate batch-store marker.
+"""
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from app.log_parser import normalize_events
+from app.storage import EXPECTED_TABLE_DEFINITIONS, StorageError, _canonical_sql
+
+BATCH_SCHEMA_VERSION = 3
+BATCH_CONTRACT_VERSION = 1
+CANONICALIZATION_VERSION = "sim-event-batch-json-v1"
+DIGEST_ALGORITHM = "sha256"
+DIGEST_DOMAIN = "ug-ienabler-ai-shield/detection-event-batch"
+EVENT_FIELDS = (
+    "event_id",
+    "username",
+    "event_type",
+    "simulated_source_id",
+    "timestamp",
+    "simulated",
+)
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")
+
+
+class BatchStoreError(StorageError):
+    """A batch-store operation failed without exposing local implementation details."""
+
+
+class BatchDatabasePathOccupied(BatchStoreError):
+    """The requested database, marker, or SQLite sidecar already exists."""
+
+
+BATCH_TABLE_DEFINITIONS = {
+    "detection_batches": """CREATE TABLE detection_batches (
+        batch_id TEXT NOT NULL PRIMARY KEY
+            CHECK (length(batch_id) = 36 AND lower(batch_id) = batch_id),
+        batch_contract_version INTEGER NOT NULL CHECK (batch_contract_version = 1),
+        canonicalization_version TEXT NOT NULL
+            CHECK (canonicalization_version = 'sim-event-batch-json-v1'),
+        created_at TEXT NOT NULL
+            CHECK (length(created_at) = 20 AND substr(created_at, 11, 1) = 'T'
+                AND substr(created_at, -1) = 'Z'
+                AND strftime('%Y-%m-%dT%H:%M:%SZ', created_at) IS NOT NULL
+                AND strftime('%Y-%m-%dT%H:%M:%SZ', created_at) = created_at),
+        event_count INTEGER NOT NULL CHECK (event_count >= 0),
+        alert_count INTEGER NOT NULL CHECK (alert_count >= 0),
+        event_digest_algorithm TEXT NOT NULL CHECK (event_digest_algorithm = 'sha256'),
+        event_digest TEXT NOT NULL
+            CHECK (length(event_digest) = 64 AND event_digest NOT GLOB '*[^0-9a-f]*'),
+        simulated_only INTEGER NOT NULL CHECK (simulated_only = 1),
+        state TEXT NOT NULL CHECK (state IN ('writing', 'finalized'))
+    )""",
+    "detection_batch_events": """CREATE TABLE detection_batch_events (
+        batch_id TEXT NOT NULL REFERENCES detection_batches(batch_id) ON DELETE RESTRICT,
+        event_id TEXT NOT NULL UNIQUE REFERENCES security_events(event_id) ON DELETE RESTRICT,
+        ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+        PRIMARY KEY (batch_id, event_id),
+        UNIQUE (batch_id, ordinal)
+    )""",
+    "detection_batch_alerts": """CREATE TABLE detection_batch_alerts (
+        batch_id TEXT NOT NULL REFERENCES detection_batches(batch_id) ON DELETE RESTRICT,
+        alert_id TEXT NOT NULL UNIQUE REFERENCES alerts(alert_id) ON DELETE RESTRICT,
+        PRIMARY KEY (batch_id, alert_id)
+    )""",
+}
+
+BATCH_TRIGGER_DEFINITIONS = {
+    "detection_batches_no_update_finalized": """CREATE TRIGGER detection_batches_no_update_finalized
+        BEFORE UPDATE ON detection_batches
+        WHEN OLD.state = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized detection batches are immutable'); END""",
+    "detection_batches_no_delete_finalized": """CREATE TRIGGER detection_batches_no_delete_finalized
+        BEFORE DELETE ON detection_batches
+        WHEN OLD.state = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized detection batches are immutable'); END""",
+    "batch_events_insert_only_while_writing": """CREATE TRIGGER batch_events_insert_only_while_writing
+        BEFORE INSERT ON detection_batch_events
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = NEW.batch_id) != 'writing'
+        BEGIN SELECT RAISE(ABORT, 'batch membership is closed'); END""",
+    "batch_events_no_update_finalized": """CREATE TRIGGER batch_events_no_update_finalized
+        BEFORE UPDATE ON detection_batch_events
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = OLD.batch_id) = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized batch membership is immutable'); END""",
+    "batch_events_no_delete_finalized": """CREATE TRIGGER batch_events_no_delete_finalized
+        BEFORE DELETE ON detection_batch_events
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = OLD.batch_id) = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized batch membership is immutable'); END""",
+    "batch_alerts_insert_only_while_writing": """CREATE TRIGGER batch_alerts_insert_only_while_writing
+        BEFORE INSERT ON detection_batch_alerts
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = NEW.batch_id) != 'writing'
+        BEGIN SELECT RAISE(ABORT, 'batch alert membership is closed'); END""",
+    "batch_alerts_no_update_finalized": """CREATE TRIGGER batch_alerts_no_update_finalized
+        BEFORE UPDATE ON detection_batch_alerts
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = OLD.batch_id) = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized batch alert membership is immutable'); END""",
+    "batch_alerts_no_delete_finalized": """CREATE TRIGGER batch_alerts_no_delete_finalized
+        BEFORE DELETE ON detection_batch_alerts
+        WHEN (SELECT state FROM detection_batches WHERE batch_id = OLD.batch_id) = 'finalized'
+        BEGIN SELECT RAISE(ABORT, 'finalized batch alert membership is immutable'); END""",
+    "batch_finalize_counts_match": """CREATE TRIGGER batch_finalize_counts_match
+        BEFORE UPDATE OF state ON detection_batches
+        WHEN NEW.state = 'finalized' AND OLD.state = 'writing'
+        BEGIN
+            SELECT CASE WHEN NEW.event_count !=
+                (SELECT count(*) FROM detection_batch_events WHERE batch_id = OLD.batch_id)
+                THEN RAISE(ABORT, 'batch event count mismatch') END;
+            SELECT CASE WHEN NEW.alert_count !=
+                (SELECT count(*) FROM detection_batch_alerts WHERE batch_id = OLD.batch_id)
+                THEN RAISE(ABORT, 'batch alert count mismatch') END;
+        END""",
+}
+
+
+def _canonical_batch_id(batch_id: Any) -> str:
+    if not isinstance(batch_id, str):
+        raise ValueError("Batch ID must be a canonical UUID")
+    try:
+        parsed = uuid.UUID(batch_id)
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Batch ID must be a canonical UUID") from None
+    if str(parsed) != batch_id:
+        raise ValueError("Batch ID must be a canonical UUID")
+    return batch_id
+
+
+def canonical_batch_bytes(batch_id: str, events: Any) -> bytes:
+    """Return versioned canonical UTF-8 bytes for a complete simulated batch.
+
+    Events are normalized by the existing strict six-field contract, sorted by
+    (timestamp, event_id), then serialized as compact, sorted-key JSON. The
+    batch UUID and event count are included so the digest binds exact membership
+    to one batch identity. Empty batches are valid and have a stable digest.
+    """
+    canonical_id = _canonical_batch_id(batch_id)
+    normalized = normalize_events(events)
+    ordered = sorted(normalized, key=lambda item: (item["timestamp"], item["event_id"]))
+    records = [{field: item[field] for field in EVENT_FIELDS} for item in ordered]
+    envelope = {
+        "canonicalization_version": CANONICALIZATION_VERSION,
+        "domain": DIGEST_DOMAIN,
+        "batch_id": canonical_id,
+        "event_count": len(records),
+        "events": records,
+    }
+    try:
+        serialized = json.dumps(
+            envelope,
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError):
+        raise ValueError("Batch content cannot be canonically serialized") from None
+    return serialized.encode("utf-8")
+
+
+def calculate_batch_digest(batch_id: str, events: Any) -> str:
+    """Return the lowercase SHA-256 digest of canonical batch bytes."""
+    return hashlib.sha256(canonical_batch_bytes(batch_id, events)).hexdigest()
+
+
+def batch_marker_path(database_path: str | Path) -> Path:
+    path = Path(database_path)
+    return path.with_name(f".{path.name}.batch-store-created")
+
+
+def _existing(candidate: Path) -> bool:
+    return candidate.exists() or candidate.is_symlink()
+
+
+def _expected_table_definitions() -> dict[str, str]:
+    definitions = dict(EXPECTED_TABLE_DEFINITIONS)
+    definitions.update(BATCH_TABLE_DEFINITIONS)
+    return definitions
+
+
+def _expected_triggers() -> dict[str, str]:
+    return BATCH_TRIGGER_DEFINITIONS
+
+
+def create_fresh_batch_database(database_path: str | Path) -> Path:
+    """Exclusively create a separate schema-v3 database; never open an existing path.
+
+    The marker is reserved first to prevent concurrent setup races. If database
+    creation fails after the database file is exclusively created, the partial
+    database is deliberately left for inspection and is never auto-deleted.
+    """
+    if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+        raise BatchStoreError("An explicit local batch database path is required")
+    path = Path(database_path).expanduser()
+    marker = batch_marker_path(path)
+    sidecars = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
+    if any(_existing(item) for item in (path, marker, *sidecars)):
+        raise BatchDatabasePathOccupied("The requested batch database path is already occupied")
+
+    database_id = str(uuid.uuid4())
+    marker_fd = None
+    marker_identity = None
+    connection = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        marker_fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        marker_identity = os.fstat(marker_fd)
+        if any(_existing(item) for item in (path, *sidecars)):
+            raise BatchDatabasePathOccupied("A database or SQLite sidecar appeared during setup")
+        db_fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        os.close(db_fd)
+        connection = sqlite3.connect(path)
+        connection.execute("PRAGMA foreign_keys = ON")
+        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            raise sqlite3.DatabaseError("Foreign key enforcement is unavailable")
+        definitions = _expected_table_definitions()
+        with connection:
+            for definition in definitions.values():
+                connection.execute(definition)
+            for definition in _expected_triggers().values():
+                connection.execute(definition)
+            connection.execute(
+                "INSERT INTO dashboard_metadata (singleton, database_id, schema_version) VALUES (1, ?, ?)",
+                (database_id, BATCH_SCHEMA_VERSION),
+            )
+        connection.execute(f"PRAGMA user_version = {BATCH_SCHEMA_VERSION}")
+        marker_payload = {
+            "database_id": database_id,
+            "schema_version": BATCH_SCHEMA_VERSION,
+            "store": "persistent-detection-batches",
+        }
+        with os.fdopen(marker_fd, "w", encoding="utf-8", newline="\n") as handle:
+            marker_fd = None
+            json.dump(marker_payload, handle, sort_keys=True, separators=(",", ":"))
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        verify_batch_database(path)
+        return path
+    except BatchDatabasePathOccupied:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise BatchStoreError("Could not create the fresh batch database") from None
+    finally:
+        if connection is not None:
+            connection.close()
+        if marker_fd is not None:
+            try:
+                os.close(marker_fd)
+            except OSError:
+                pass
+            if marker_identity is not None:
+                try:
+                    current = marker.lstat()
+                    if (current.st_dev, current.st_ino) == (marker_identity.st_dev, marker_identity.st_ino):
+                        marker.unlink()
+                except OSError:
+                    pass
+
+
+def verify_batch_database(database_path: str | Path) -> None:
+    """Read-only verify schema-v3 identity, tables, triggers and SQLite integrity."""
+    if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+        raise BatchStoreError("An explicit batch database path is required")
+    path = Path(database_path).expanduser()
+    marker = batch_marker_path(path)
+    connection = None
+    try:
+        if not path.is_file() or path.is_symlink() or not marker.is_file() or marker.is_symlink():
+            raise ValueError("Batch database or identity marker is missing")
+        if marker.stat().st_size > 4096:
+            raise ValueError("Batch marker is oversized")
+        marker_data = json.loads(marker.read_text(encoding="utf-8"))
+        if not isinstance(marker_data, dict):
+            raise ValueError("Batch marker is malformed")
+        database_id = marker_data.get("database_id")
+        parsed = uuid.UUID(database_id) if isinstance(database_id, str) else None
+        if (
+            parsed is None or str(parsed) != database_id
+            or type(marker_data.get("schema_version")) is not int
+            or marker_data.get("schema_version") != BATCH_SCHEMA_VERSION
+            or marker_data.get("store") != "persistent-detection-batches"
+        ):
+            raise ValueError("Batch marker identity is malformed")
+
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        connection.execute("PRAGMA query_only = ON")
+        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise ValueError("SQLite integrity check failed")
+        definitions = _expected_table_definitions()
+        actual_tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        if actual_tables != set(definitions):
+            raise ValueError("Batch database table set does not match schema v3")
+        for table, expected_sql in definitions.items():
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone()
+            if row is None or _canonical_sql(row[0]) != _canonical_sql(expected_sql):
+                raise ValueError("Batch database table definition does not match schema v3")
+        expected_triggers = _expected_triggers()
+        actual_triggers = {
+            row[0]: row[1] for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+            )
+        }
+        if set(actual_triggers) != set(expected_triggers):
+            raise ValueError("Batch database trigger set does not match schema v3")
+        for name, expected_sql in expected_triggers.items():
+            if _canonical_sql(actual_triggers[name]) != _canonical_sql(expected_sql):
+                raise ValueError("Batch database trigger definition does not match schema v3")
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("Batch database foreign-key check failed")
+        metadata = connection.execute(
+            "SELECT database_id, schema_version FROM dashboard_metadata WHERE singleton = 1"
+        ).fetchone()
+        if (
+            metadata is None or metadata[1] != BATCH_SCHEMA_VERSION
+            or not isinstance(metadata[0], str)
+            or not secrets.compare_digest(metadata[0], database_id)
+        ):
+            raise ValueError("Batch database identity does not match its marker")
+        if connection.execute("PRAGMA user_version").fetchone()[0] != BATCH_SCHEMA_VERSION:
+            raise ValueError("Batch database user_version does not match schema v3")
+    except (OSError, sqlite3.Error, TypeError, ValueError, json.JSONDecodeError):
+        raise BatchStoreError("The batch database identity or schema could not be verified") from None
+    finally:
+        if connection is not None:
+            connection.close()
