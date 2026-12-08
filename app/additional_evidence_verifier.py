@@ -231,5 +231,7 @@ def verify_additional_alerts(
                 "It does not authenticate event origin, configuration provenance, or real-world compromise.",
             ],
         }
-    except (AdditionalRuleContractError, TypeError, KeyError) as exc:
+    except AdditionalEvidenceError:
+        raise
+    except (ValueError, TypeError, KeyError):
         raise AdditionalEvidenceError("Additional-rule evidence is invalid") from None
