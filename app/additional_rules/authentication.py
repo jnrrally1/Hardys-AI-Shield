@@ -188,15 +188,20 @@ def detect_login_outcome_oscillation(
                         if endpoint - window <= _instant(e["timestamp"]) <= endpoint]
             transitions = 0
             previous = None
-            previous_time = None
+            by_timestamp: dict[datetime, set[str]] = {}
             for current in selected:
-                current_time = _instant(current["timestamp"])
-                outcome = current["event_type"]
-                if previous is not None and current_time > previous_time and outcome != previous:
+                by_timestamp.setdefault(_instant(current["timestamp"]), set()).add(current["event_type"])
+            for current_time in sorted(by_timestamp):
+                outcomes = by_timestamp[current_time]
+                # A mixed outcome at one timestamp has no defensible order. Reset
+                # the sequence rather than selecting an arbitrary event-ID winner.
+                if len(outcomes) != 1:
+                    previous = None
+                    continue
+                outcome = next(iter(outcomes))
+                if previous is not None and outcome != previous:
                     transitions += 1
-                if previous_time is None or current_time > previous_time:
-                    previous = outcome
-                    previous_time = current_time
+                previous = outcome
             candidate = (transitions, endpoint, selected)
             if (best is None or transitions > best[0]
                     or (transitions == best[0] and endpoint < best[1])):
