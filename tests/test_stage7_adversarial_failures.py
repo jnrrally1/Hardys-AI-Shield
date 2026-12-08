@@ -1,5 +1,6 @@
 """Stage 7.4 adversarial persistence tests using isolated synthetic stores."""
 
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -8,10 +9,22 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app.evidence_store as evidence_store
-from app.detection_batches import create_fresh_batch_database, persist_detection_batch
-from app.evidence_store import EvidenceStoreError, create_fresh_evidence_database, persist_detection_evidence_set
+from app.detection_batches import (
+    BatchStoreError,
+    create_fresh_batch_database,
+    inspect_legacy_batch_history,
+    persist_detection_batch,
+    verify_batch_database,
+)
+from app.evidence_store import (
+    EvidenceStoreError,
+    create_fresh_evidence_database,
+    persist_detection_evidence_set,
+    verify_evidence_database,
+)
 from app.log_parser import normalize_events
 from app.login_baselines import FICTIONAL_LOGIN_BASELINES_V1
+from app.storage import create_fresh_dashboard_database
 
 CONFIGURATION = {
     "AUTH-001": {"threshold": 3, "window_seconds": 300},
@@ -80,6 +93,50 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
         restored = get_detection_batch(self.batch_db, self.batch_id)
         self.assertEqual(restored["event_count"], 1)
         self.assertEqual(restored["alert_count"], 0)
+
+    def test_schema_v2_v3_v4_stores_remain_isolated_and_unmodified(self):
+        dashboard_v2 = self.root / "dashboard-v2.sqlite"
+        batch_v3 = self.root / "batch-v3.sqlite"
+        evidence_v4 = self.root / "evidence-v4-isolation.sqlite"
+
+        create_fresh_dashboard_database(dashboard_v2, str(uuid.uuid4()))
+        create_fresh_batch_database(batch_v3)
+        create_fresh_evidence_database(evidence_v4)
+
+        def digest(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        before = {path: digest(path) for path in (dashboard_v2, batch_v3, evidence_v4)}
+
+        with sqlite3.connect(dashboard_v2) as connection:
+            version = connection.execute(
+                "SELECT schema_version FROM dashboard_metadata WHERE singleton=1"
+            ).fetchone()[0]
+            self.assertEqual(version, 2)
+        with sqlite3.connect(batch_v3) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 3)
+        with sqlite3.connect(evidence_v4) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 4)
+
+        legacy = inspect_legacy_batch_history(dashboard_v2)
+        self.assertEqual(legacy["schema_version"], 2)
+        self.assertEqual(legacy["batch_membership"], "unknown_unverifiable")
+        self.assertFalse(legacy["migration_performed"])
+
+        verify_batch_database(batch_v3)
+        verify_evidence_database(evidence_v4)
+
+        with self.assertRaises(BatchStoreError):
+            verify_batch_database(dashboard_v2)
+        with self.assertRaises(BatchStoreError):
+            verify_batch_database(evidence_v4)
+        with self.assertRaises(EvidenceStoreError):
+            verify_evidence_database(dashboard_v2)
+        with self.assertRaises(EvidenceStoreError):
+            verify_evidence_database(batch_v3)
+
+        after = {path: digest(path) for path in (dashboard_v2, batch_v3, evidence_v4)}
+        self.assertEqual(after, before, "cross-version verification must not mutate stores")
 
 
 if __name__ == "__main__":
