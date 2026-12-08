@@ -99,6 +99,14 @@ def validate_v2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 "churned_session_count", "minimum_sessions", "baseline_version"):
         if key in alert and (type(alert[key]) is not int or alert[key] < 1):
             raise AdditionalV2ContractError("Alert integer metadata is invalid")
+    if "baseline_version" in alert and alert["baseline_version"] != 1:
+        raise AdditionalV2ContractError("Only synthetic baseline version 1 is supported")
+    if ("active_session_count" in alert
+            and alert["active_session_count"] <= alert["maximum_active_sessions"]):
+        raise AdditionalV2ContractError("Concurrent session count must exceed its configured limit")
+    if ("churned_session_count" in alert
+            and alert["churned_session_count"] < alert["minimum_sessions"]):
+        raise AdditionalV2ContractError("Session churn count must meet its configured threshold")
     for key in ("actor_username",):
         if key in alert and alert[key] not in VALID_USERNAMES:
             raise AdditionalV2ContractError("Alert actor is invalid")
