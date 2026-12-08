@@ -118,7 +118,7 @@ def validate_additional_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise AdditionalRuleContractError("Alert fields do not match the additional-rule envelope")
     if alert["rule"] != spec["name"] or alert["severity"] != spec["severity"]:
         raise AdditionalRuleContractError("Alert name or severity does not match the registry")
-    if alert["username"] not in VALID_USERNAMES:
+    if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise AdditionalRuleContractError("Alert account is not a documented fictional account")
     if type(alert["count"]) is not int or alert["count"] < 1:
         raise AdditionalRuleContractError("Alert count is invalid")
