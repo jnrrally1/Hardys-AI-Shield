@@ -387,10 +387,12 @@ def persist_detection_batch(
     event_by_id = {event["event_id"]: event for event in normalized}
     if created_at is None:
         created_at = format_utc_timestamp(datetime.now(timezone.utc))
-    if not isinstance(created_at, str) or not _TIMESTAMP.fullmatch(created_at):
+    if not isinstance(created_at, str) or len(created_at) != 20 or not created_at.endswith("Z"):
         raise ValueError("Batch creation timestamp must use canonical UTC format")
     try:
-        datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ")
+        parsed_created_at = datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        if format_utc_timestamp(parsed_created_at) != created_at:
+            raise ValueError("Batch creation timestamp is not canonical")
     except ValueError:
         raise ValueError("Batch creation timestamp is invalid") from None
 
@@ -483,7 +485,7 @@ def get_detection_batch(database_path: str | Path, batch_id: str) -> dict[str, A
             raise BatchIntegrityError("A persisted batch event is missing")
         if [row["ordinal"] for row in event_rows] != list(range(len(event_rows))):
             raise BatchIntegrityError("Persisted event membership ordering is incomplete")
-        events = [{field: row[field] for field in EVENT_FIELDS} for row in event_rows]
+        events = [{field: (row[field] == 1 if field == "simulated" else row[field]) for field in EVENT_FIELDS} for row in event_rows]
         alert_rows = connection.execute(
             """SELECT a.alert_id, a.username, a.rule_id, a.severity, a.description,
                       a.detection_timestamp
