@@ -86,10 +86,10 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if not isinstance(alert["csrf_decision"], str) or alert["csrf_decision"] not in {"failed", "missing"}:
             raise Priority2ContractError("CSRF decision is invalid")
     elif rule_id == "WEB-007":
-        if alert["path_class"] not in {"unusual", "nonexistent"}:
+        if not isinstance(alert["path_class"], str) or alert["path_class"] not in {"unusual", "nonexistent"}:
             raise Priority2ContractError("Directory enumeration path class is invalid")
     elif rule_id == "WEB-008":
-        if alert["path_class"] != "restricted" or alert["endpoint_class"] not in {
+        if not isinstance(alert["path_class"], str) or alert["path_class"] != "restricted" or alert["endpoint_class"] not in {
             "admin_console", "finance", "upload", "download",
         }:
             raise Priority2ContractError("Sensitive endpoint classification is invalid")
@@ -104,6 +104,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if (type(alert["method_policy_version"]) is not int
                 or alert["method_policy_version"] != 1
                 or alert["endpoint_class"] not in method_policy
+                or not isinstance(alert["http_method"], str)
                 or alert["http_method"] not in {
                     "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "TRACE", "CONNECT",
                 }
