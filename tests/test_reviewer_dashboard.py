@@ -216,8 +216,9 @@ class RuleExplanationTests(unittest.TestCase):
 
     def test_readme_documents_current_baseline_consistency_and_root_path(self):
         readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
-        self.assertIn(r"C:\Users\KC-USER 63\UG-iEnabler-AI-Shield", readme)
-        self.assertIn("Do not work in the nested `UG-iEnabler-AI-Shield` copy", readme)
+        self.assertIn("**Project root:** Run commands from the maintained repository root", readme)
+        self.assertIn("If an older nested `UG-iEnabler-AI-Shield` copy exists, do not run commands", readme)
+        self.assertNotIn("C:\\Users\\KC-USER 63\\UG-iEnabler-AI-Shield", readme)
         self.assertIn("structurally valid recognized-code substitution can pass those checks", readme)
         self.assertIn("replays the linked event against the current in-code version-1 baseline", readme)
         self.assertIn("does not prove who authorized that baseline", readme)
