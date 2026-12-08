@@ -1,8 +1,8 @@
 """Deterministic classifier for sanitized, synthetic web-request features.
 
 This module deliberately does not accept raw request lines, URLs, headers,
-cookies, tokens, payloads, IP addresses, or personal data. An upstream parser
-must reduce synthetic input to the allowlisted categorical feature codes below.
+cookies, tokens, payloads, IP addresses, or personal data. The companion
+synthetic-only extractor emits the allowlisted categorical feature codes below.
 The classifier maps those neutral observations into Priority 2 v3 pattern_codes.
 """
 from typing import Any
