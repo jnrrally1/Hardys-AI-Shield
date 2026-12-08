@@ -92,11 +92,14 @@ class SixRuleEvaluationMatrixTests(unittest.TestCase):
         combined = event(63, "login_success", 20 * 3600, source="sim_src_02")
         rows = [baseline_match, outside_time, outside_source, combined]
         alerts = detect_unusual_logins(rows, deepcopy(FICTIONAL_LOGIN_BASELINES_V1))
-        self.assertEqual([item["related_event_ids"][0] for item in alerts],
-                         [outside_time["event_id"], outside_source["event_id"], combined["event_id"]])
-        self.assertEqual(alerts[0]["deviation_codes"], ["outside_permitted_utc_hours"])
-        self.assertEqual(alerts[1]["deviation_codes"], ["unapproved_simulated_source_id"])
-        self.assertEqual(alerts[2]["deviation_codes"],
+        # AUTH-003 output is sorted by detection timestamp, not input order.
+        by_event_id = {item["related_event_ids"][0]: item["deviation_codes"] for item in alerts}
+        self.assertEqual(set(by_event_id), {
+            outside_time["event_id"], outside_source["event_id"], combined["event_id"]
+        })
+        self.assertEqual(by_event_id[outside_time["event_id"]], ["outside_permitted_utc_hours"])
+        self.assertEqual(by_event_id[outside_source["event_id"]], ["unapproved_simulated_source_id"])
+        self.assertEqual(by_event_id[combined["event_id"]],
                          ["outside_permitted_utc_hours", "unapproved_simulated_source_id"])
         self.assertEqual(detect_unusual_logins([baseline_match],
                                                deepcopy(FICTIONAL_LOGIN_BASELINES_V1)), [])
