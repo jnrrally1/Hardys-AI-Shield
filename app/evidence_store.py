@@ -17,6 +17,7 @@ from typing import Any
 from app.detection_batches import (
     BATCH_CONTRACT_VERSION,
     BATCH_SCHEMA_VERSION,
+    BatchStoreError,
     CANONICALIZATION_VERSION as BATCH_CANONICALIZATION_VERSION,
     calculate_batch_digest,
     get_detection_batch,
@@ -448,12 +449,15 @@ def verify_persisted_evidence_set(
                     "provenance_status": "not_established", "reason_codes": replay.get("reason_codes", [])}
         external = "not_requested"
         if batch_database_path is not None:
-            verify_batch_database(batch_database_path)
-            source = get_detection_batch(batch_database_path, row["batch_id"])
-            external = "matched" if (
-                source["event_digest"] == row["batch_digest"]
-                and _canonical(source["events"]) == _canonical(events)
-            ) else "mismatch"
+            try:
+                verify_batch_database(batch_database_path)
+                source = get_detection_batch(batch_database_path, row["batch_id"])
+                external = "matched" if (
+                    source["event_digest"] == row["batch_digest"]
+                    and _canonical(source["events"]) == _canonical(events)
+                ) else "mismatch"
+            except BatchStoreError:
+                external = "unavailable"
         if external == "mismatch":
             return {"status": "invalid", "reason": "external_batch_mismatch",
                     "external_batch_comparison": external, "replay_status": "matched",
