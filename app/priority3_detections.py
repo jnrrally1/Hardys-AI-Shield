@@ -63,7 +63,7 @@ def detect_repeated_service_health_failures(events: Any, minimum_failures: int =
         for e in rows:
             if e["health_state"] in {"unhealthy", "unavailable"}:
                 run.append(e)
-                while run and (_time(e) - _time(run[0])).total_seconds() > time_window_seconds:
+                while run and (_time(e["timestamp"]) - _time(run[0]["timestamp"])).total_seconds() > time_window_seconds:
                     run.pop(0)
                 if len(run) >= minimum_failures:
                     alerts.append({
