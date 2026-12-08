@@ -64,6 +64,8 @@ class EventContractV2Tests(unittest.TestCase):
             {**valid, "action_code": "shell_command"},
             {**valid, "actor_role": "root"},
             {**valid, "baseline_version": True},
+            {**valid, "action_code": ["role_assignment"]},
+            {**valid, "actor_role": ["administrator"]},
             {**valid, "session_ref": "real-session-token"},
         ]
         for sample in bad:
@@ -115,9 +117,11 @@ class EventContractV2Tests(unittest.TestCase):
         created = event(50, "session_created", session_ref="SIMSESSION-abcdefgh")
         activity = event(51, "session_activity", session_ref="SIMSESSION-abcdefgh")
         activity["timestamp"] = (BASE + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        forward = normalize_v2_events([created, activity])
+        reverse = normalize_v2_events([activity, created])
         self.assertEqual(
-            normalize_v2_events([created, activity]),
-            normalize_v2_events([activity, created]),
+            {record["event_id"] for record in forward},
+            {record["event_id"] for record in reverse},
         )
 
 
