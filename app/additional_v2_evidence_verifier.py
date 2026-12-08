@@ -14,7 +14,8 @@ from app.additional_v2_contract import (
     validate_v2_alert, validate_v2_configuration,
 )
 
-EVIDENCE_CONTRACT_VERSION = "additional-evidence-v2"\nRESTRICTED_RESOURCE_CLASSES = frozenset({"results", "finance", "admin_console"})
+EVIDENCE_CONTRACT_VERSION = "additional-evidence-v2"
+RESTRICTED_RESOURCE_CLASSES = frozenset({"results", "finance", "admin_console"})
 
 
 class AdditionalV2EvidenceError(ValueError):
@@ -147,7 +148,9 @@ def _replay(events: list[dict[str, Any]], config: dict[str, dict[str, int]],
                           and e["authorization_decision"] == "allowed"),
                          key=lambda e: (e["timestamp"], e["event_id"])):
         change = changes.get(access["change_ref"])
-        if (change is not None and access["username"] == change["target_username"]\n                and access["resource_class"] in RESTRICTED_RESOURCE_CLASSES\n                and _time(access) > _time(change)):
+        if (change is not None and access["username"] == change["target_username"]
+                and access["resource_class"] in RESTRICTED_RESOURCE_CLASSES
+                and _time(access) > _time(change)):
             expected.append(_record(
                 "PRIV-002", access["username"], [change["event_id"], access["event_id"]],
                 access["timestamp"], 1, change_ref=access["change_ref"],
