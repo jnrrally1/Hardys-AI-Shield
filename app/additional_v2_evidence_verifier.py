@@ -180,7 +180,30 @@ def verify_additional_v2_alerts(events: Any, configuration: Any,
         expected = _replay(normalized, validated, validated_baseline)
         expected_json = [json.dumps(alert, sort_keys=True, separators=(",", ":")) for alert in expected]
         if sorted(supplied) != sorted(expected_json):
-            raise AdditionalV2EvidenceError("V2 evidence does not match independent replay")
+            supplied_records = [json.loads(item) for item in supplied]
+            expected_records = [json.loads(item) for item in expected_json]
+            supplied_by_rule = {}
+            expected_by_rule = {}
+            for record in supplied_records:
+                supplied_by_rule.setdefault(record["rule_id"], []).append(record)
+            for record in expected_records:
+                expected_by_rule.setdefault(record["rule_id"], []).append(record)
+            differences = []
+            for rule_id in sorted(set(supplied_by_rule) | set(expected_by_rule)):
+                left = sorted(supplied_by_rule.get(rule_id, []), key=lambda item: json.dumps(item, sort_keys=True))
+                right = sorted(expected_by_rule.get(rule_id, []), key=lambda item: json.dumps(item, sort_keys=True))
+                if left != right:
+                    differences.append({
+                        "rule_id": rule_id,
+                        "supplied_count": len(left),
+                        "expected_count": len(right),
+                        "first_supplied": left[0] if left else None,
+                        "first_expected": right[0] if right else None,
+                    })
+            raise AdditionalV2EvidenceError(
+                "V2 evidence does not match independent replay: " +
+                json.dumps(differences, sort_keys=True, separators=(",", ":"))
+            )
         return {
             "contract_version": EVIDENCE_CONTRACT_VERSION,
             "rule_contract_version": CONTRACT_VERSION,
