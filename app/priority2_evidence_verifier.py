@@ -38,6 +38,9 @@ _MESSAGES = {
     "DATA-005": "A fictional account performed repeated allowed synthetic export operations within the configured window.",
     "DATA-006": "A synthetic data modification was explicitly denied by the recorded authorization decision; this indicates an attempted unauthorized change, not a successful modification.",
     "DATA-007": "A fictional account performed repeated allowed synthetic delete operations within the configured window.",
+    "DATA-008": "An allowed synthetic data read or download was explicitly classified outside its supplied fictional time baseline; this is a review indicator, not proof of misuse.",
+    "DATA-009": "A fictional account accessed a synthetic record assigned to a different fictional account; this does not establish unauthorized disclosure.",
+    "DATA-010": "A synthetic data access and allowed export shared a flow reference within the configured correlation window; this is not proof of exfiltration.",
 }
 
 
@@ -630,6 +633,73 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "message": _MESSAGES["DATA-007"], "operation_ref": representative["operation_ref"],
                     "record_category": category, "simulated_source_id": source, "minimum_count": 5,
                 })
+
+    # DATA-008: replay only explicit outside-baseline timing classifications.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_timing_observed"
+                and event["operation_type"] in {"read", "download"}
+                and event["authorization_decision"] == "allowed"
+                and event["access_time_profile"] == "outside_baseline"):
+            spec = RULES["DATA-008"]
+            expected.append({
+                "rule_id": "DATA-008", "rule": spec["name"], "username": event["username"],
+                "count": 1, "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["DATA-008"],
+                "operation_ref": event["operation_ref"], "record_category": event["record_category"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+                "access_time_profile": event["access_time_profile"],
+                "time_baseline_ref": event["time_baseline_ref"],
+            })
+
+    # DATA-009: allowed reads where fictional record owner differs from actor.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "read"
+                and event["authorization_decision"] == "allowed"
+                and event["owner_username"] != event["username"]):
+            spec = RULES["DATA-009"]
+            expected.append({
+                "rule_id": "DATA-009", "rule": spec["name"], "username": event["username"],
+                "count": 1, "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["DATA-009"],
+                "operation_ref": event["operation_ref"], "record_category": event["record_category"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+            })
+
+    # DATA-010: independent read/export correlation by flow, actor, source, owner and category.
+    reads = [event for event in events if event["event_type"] == "data_access_observed"
+             and event["operation_type"] == "read" and event["authorization_decision"] == "allowed"]
+    exports = [event for event in events if event["event_type"] == "data_export_observed"
+               and event["authorization_decision"] == "allowed"]
+    for export in sorted(exports, key=lambda item: (item["timestamp"], item["event_id"])):
+        export_time = datetime.strptime(export["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+        matches = []
+        for read in reads:
+            read_time = datetime.strptime(read["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+            if (read["username"] == export["username"]
+                    and read["simulated_source_id"] == export["simulated_source_id"]
+                    and read["data_flow_ref"] == export["data_flow_ref"]
+                    and read["record_category"] == export["record_category"]
+                    and read["owner_username"] == export["owner_username"]
+                    and 0 <= (export_time - read_time).total_seconds() <= 600):
+                matches.append(read)
+        if matches:
+            read = max(matches, key=lambda item: (item["timestamp"], item["event_id"]))
+            elapsed = int((export_time - datetime.strptime(read["timestamp"], "%Y-%m-%dT%H:%M:%SZ")).total_seconds())
+            spec = RULES["DATA-010"]
+            expected.append({
+                "rule_id": "DATA-010", "rule": spec["name"], "username": export["username"],
+                "count": 2, "related_event_ids": [read["event_id"], export["event_id"]],
+                "detection_timestamp": export["timestamp"], "time_window_seconds": max(1, elapsed),
+                "severity": spec["severity"], "message": _MESSAGES["DATA-010"],
+                "operation_ref": export["operation_ref"], "record_category": export["record_category"],
+                "simulated_source_id": export["simulated_source_id"],
+                "data_flow_ref": export["data_flow_ref"], "export_ref": export["export_ref"],
+            })
 
     return expected
 
