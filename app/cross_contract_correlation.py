@@ -118,23 +118,36 @@ def correlate_cross_contract_events(
     batches = _normalize_batches(events_by_contract)
     failures: dict[tuple[str, str], list[dict[str, Any]]] = {}
     successes: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    password_resets: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for event in batches["v1"]:
         key = (event["username"], event["simulated_source_id"])
         if event["event_type"] == "login_failed":
             failures.setdefault(key, []).append(event)
         elif event["event_type"] == "login_success":
             successes.setdefault(key, []).append(event)
+        elif event["event_type"] == "password_reset_requested":
+            password_resets.setdefault(key, []).append(event)
 
     role_changes: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    sessions: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for event in batches["v2"]:
-        if event["event_type"] != "role_changed":
-            continue
-        key = (event["actor_username"], event["simulated_source_id"])
-        role_changes.setdefault(key, []).append(event)
+        if event["event_type"] == "role_changed":
+            key = (event["actor_username"], event["simulated_source_id"])
+            role_changes.setdefault(key, []).append(event)
+        elif event["event_type"] == "session_created":
+            key = (event["username"], event["simulated_source_id"])
+            sessions.setdefault(key, []).append(event)
 
     sensitive_operations: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    api_auth_inconsistencies: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for event in batches["v3"]:
-        if event["event_type"] == "data_export_observed":
+        if (event["event_type"] == "api_request_observed"
+                and event["authentication_decision"] in {"missing", "invalid"}
+                and event["authorization_decision"] == "allowed"
+                and event["response_class"] == "success"):
+            key = (event["username"], event["simulated_source_id"])
+            api_auth_inconsistencies.setdefault(key, []).append(event)
+        elif event["event_type"] == "data_export_observed":
             if event["authorization_decision"] != "allowed":
                 continue
             key = (event["username"], event["simulated_source_id"], event["owner_username"])
@@ -220,6 +233,74 @@ def correlate_cross_contract_events(
                     break
                 else:
                     continue
+                break
+
+
+    # CORR-002: repeated account-recovery requests -> new session ->
+    # API authorization allowed despite missing/invalid authentication.
+    for actor_source, reset_events in sorted(password_resets.items()):
+        actor, source_id = actor_source
+        ordered_resets = sorted(reset_events, key=lambda e: (e["timestamp"], e["event_id"]))
+        actor_sessions = sorted(
+            sessions.get(actor_source, []),
+            key=lambda e: (e["timestamp"], e["event_id"]),
+        )
+        api_events = sorted(
+            api_auth_inconsistencies.get(actor_source, []),
+            key=lambda e: (e["timestamp"], e["event_id"]),
+        )
+        for session in actor_sessions:
+            session_time = _time(session)
+            prior_resets = [
+                event for event in ordered_resets
+                if timedelta(0) < session_time - _time(event)
+                <= timedelta(seconds=auth_failure_window_seconds)
+            ]
+            if len(prior_resets) < 2:
+                continue
+            selected_resets = prior_resets[-2:]
+            first_time = _time(selected_resets[0])
+            if session_time - first_time > timedelta(seconds=correlation_window_seconds):
+                continue
+            for api_event in api_events:
+                api_time = _time(api_event)
+                if not session_time < api_time <= first_time + timedelta(seconds=correlation_window_seconds):
+                    continue
+                chain_events = selected_resets + [session, api_event]
+                chain_ids = [event["event_id"] for event in chain_events]
+                context_ids = _environment_context(
+                    batches["v4"], source_id, first_time, api_time
+                )
+                incident_material = "|".join([
+                    "CORR-002", actor, source_id, *chain_ids
+                ])
+                incident_id = "SIMINC-" + sha256(
+                    incident_material.encode("utf-8")
+                ).hexdigest()[:20]
+                incidents.append({
+                    "incident_id": incident_id,
+                    "correlation_rule_id": "CORR-002",
+                    "incident_type": "account_recovery_to_api_auth_inconsistency",
+                    "status": "advisory_review",
+                    "actor_username": actor,
+                    "target_username": api_event["target_username"],
+                    "simulated_source_id": source_id,
+                    "first_observed_at": selected_resets[0]["timestamp"],
+                    "last_observed_at": api_event["timestamp"],
+                    "contributing_contracts": ["v1", "v2", "v3"],
+                    "contributing_event_ids": chain_ids,
+                    "environment_context_event_ids": context_ids,
+                    "stage_summary": [
+                        "repeated_password_reset_requests",
+                        "subsequent_session_creation",
+                        "missing_or_invalid_authentication_with_allowed_api_access",
+                    ],
+                    "interpretation": (
+                        "A synthetic account-recovery and API-authentication inconsistency "
+                        "sequence warrants review; correlation does not prove account takeover "
+                        "or successful unauthorized access."
+                    ),
+                })
                 break
 
     unique = {incident["incident_id"]: incident for incident in incidents}
