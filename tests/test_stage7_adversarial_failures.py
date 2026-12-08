@@ -119,6 +119,17 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
         self.assertEqual(result["replay_status"], "matched")
         self.assertEqual(result["external_batch_comparison"], "unavailable")
 
+    def test_unexpected_external_comparison_error_is_not_swallowed(self):
+        evidence_set_id = self._persist_zero_alert_evidence()
+        with patch(
+            "app.evidence_store.get_detection_batch",
+            side_effect=RuntimeError("injected unexpected programming failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected unexpected"):
+                evidence_store.verify_detection_evidence_set(
+                    self.evidence_db, evidence_set_id, self.batch_db
+                )
+
     def test_failure_classification_malformed_persisted_json_is_invalid(self):
         evidence_set_id = self._persist_zero_alert_evidence()
         with sqlite3.connect(self.evidence_db) as connection:
