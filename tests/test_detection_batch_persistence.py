@@ -6,7 +6,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from app.detection_batches import (
+from app.detection_batches import (\n    BATCH_TRIGGER_DEFINITIONS,
     BatchConflict,
     BatchIntegrityError,
     BatchNotFound,
