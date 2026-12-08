@@ -311,17 +311,33 @@ def build_detection_evidence(events: Any, configuration: Any, baselines: Any) ->
     validated = normalize_events(events)
     config = _validate_configuration(configuration)
     alerts = []
-    for alert in detect_repeated_failed_logins(validated, **config["AUTH-001"]):
+    for alert in detect_repeated_failed_logins(
+        validated,
+        threshold=config["AUTH-001"]["threshold"],
+        time_window_seconds=config["AUTH-001"]["window_seconds"],
+    ):
         alerts.append(("AUTH-001", alert))
     for alert in detect_multiple_account_failures(validated, minimum_accounts=config["AUTH-002"]["minimum_distinct_accounts"], time_window_seconds=config["AUTH-002"]["window_seconds"]):
         alerts.append(("AUTH-002", alert))
     for alert in detect_unusual_logins(validated, baselines):
         alerts.append(("AUTH-003", alert))
-    for alert in detect_repeated_mfa_failures(validated, **config["ACCOUNT-001"]):
+    for alert in detect_repeated_mfa_failures(
+        validated,
+        threshold=config["ACCOUNT-001"]["threshold"],
+        time_window_seconds=config["ACCOUNT-001"]["window_seconds"],
+    ):
         alerts.append(("ACCOUNT-001", alert))
-    for alert in detect_repeated_password_reset_requests(validated, **config["ACCOUNT-002"]):
+    for alert in detect_repeated_password_reset_requests(
+        validated,
+        threshold=config["ACCOUNT-002"]["threshold"],
+        time_window_seconds=config["ACCOUNT-002"]["window_seconds"],
+    ):
         alerts.append(("ACCOUNT-002", alert))
-    for alert in detect_account_lock_after_auth_failures(validated, **config["ACCOUNT-003"]):
+    for alert in detect_account_lock_after_auth_failures(
+        validated,
+        minimum_failures=config["ACCOUNT-003"]["minimum_failures"],
+        time_window_seconds=config["ACCOUNT-003"]["window_seconds"],
+    ):
         alerts.append(("ACCOUNT-003", alert))
 
     records = []
