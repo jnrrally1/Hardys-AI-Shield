@@ -26,7 +26,8 @@ No shared evidence database or automated trust assertion is introduced.
 Only synthetic evidence is in scope; no live iEnabler systems are accessed.
 
 ## Validation
-Final GitHub Actions results are recorded after the branch's last commit.
-Local Windows rehearsal and performance acceptance remain pending. This work
-does not establish authenticity, authorization, provenance, or production
-readiness.
+GitHub Actions run #48164047817 passed on commit
+`6a4b3e497d3cbbaf4e751c3ebd9e76e8a180ea6f` (dependency installation,
+compile step, and complete test suite). Local Windows rehearsal and performance
+acceptance remain pending. This work does not establish authenticity,
+authorization, provenance, or production readiness.
