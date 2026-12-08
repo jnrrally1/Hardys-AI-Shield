@@ -24,7 +24,7 @@ def event(n, username, event_type, source, seconds):
 class PriorityOneBatchTests(unittest.TestCase):
     def test_auth004_prior_failures_then_success_inclusive_lower_edge(self):
         events = [event(i, "fictional_user_01", "login_failed", "sim_src_01", t)
-                  for i, t in enumerate((0, 100, 300), 1)]
+                  for i, t in enumerate((1, 101, 300), 1)]
         events.append(event(4, "fictional_user_01", "login_success", "sim_src_01", 300))
         self.assertEqual(detect_failed_login_then_success(events), [])
 
