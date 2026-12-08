@@ -18,7 +18,7 @@ MAX_INPUT_ALERTS = 10_000
 MAX_UNIQUE_ALERTS = 1_000
 MAX_EVENT_REFS_PER_ALERT = 500
 MAX_WINDOW_SECONDS = 3_600
-_EVENT_REF = re.compile(r"SIM[A-Z0-9_-]{3,120}\Z")
+_EVENT_REF = re.compile(r"SIM[A-Za-z0-9_-]{3,120}\Z")
 _RULE_ID = re.compile(r"[A-Z]{2,8}-[0-9]{3}\Z")
 
 
@@ -48,7 +48,7 @@ def _normalise(envelopes: Any) -> list[dict[str, Any]]:
         if not isinstance(envelope, dict) or set(envelope) != {"contract_version", "alert"}:
             raise AlertOverlapError("Alert envelope fields are invalid")
         contract, alert = envelope["contract_version"], envelope["alert"]
-        if contract not in SUPPORTED_CONTRACTS or not isinstance(alert, dict):
+        if not isinstance(contract, str) or contract not in SUPPORTED_CONTRACTS or not isinstance(alert, dict):
             raise AlertOverlapError("Alert contract version or payload is invalid")
         if not {"rule_id", "related_event_ids", "detection_timestamp"}.issubset(alert):
             raise AlertOverlapError("Alert is missing common validated fields")
