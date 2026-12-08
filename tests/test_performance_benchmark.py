@@ -15,7 +15,7 @@ class PerformanceBenchmarkTests(unittest.TestCase):
         self.assertEqual(
             report["correctness_preflight"]["independent_evidence_replay"], "matched",
         )
-        self.assertEqual(len(report["operations"]), 10)
+        self.assertEqual(len(report["operations"]), 12)
         for operation in report["operations"]:
             with self.subTest(operation=operation["operation"]):
                 self.assertTrue(operation["correctness"])
