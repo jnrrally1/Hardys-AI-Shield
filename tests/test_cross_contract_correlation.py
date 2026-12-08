@@ -58,6 +58,47 @@ def v4_health(number=30, second=31, source="sim_src_01"):
     }
 
 
+
+def v1_reset(number, second, user="fictional_user_03", source="sim_src_02"):
+    return v1(number, "password_reset_requested", user=user, second=second, source=source)
+
+
+def v2_session(number=42, second=20, user="fictional_user_03", source="sim_src_02"):
+    return {
+        "event_id": event_id(number), "event_version": 2,
+        "event_type": "session_created", "username": user,
+        "simulated_source_id": source,
+        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
+        "session_ref": "SIMSESSION-session0001",
+    }
+
+
+def v3_api(number=43, second=30, user="fictional_user_03", source="sim_src_02",
+           authentication="invalid", authorization="allowed", response="success"):
+    return {
+        "event_id": event_id(number), "event_version": 3,
+        "event_type": "api_request_observed", "username": user,
+        "simulated_source_id": source,
+        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
+        "request_ref": "SIMREF-request0002", "endpoint_class": "admin_role",
+        "token_ref": "SIMTOKEN-token0001", "target_username": "fictional_user_02",
+        "actor_role": "student", "authentication_decision": authentication,
+        "authorization_decision": authorization, "rate_limit_decision": "within_limit",
+        "parameter_profile": "expected", "response_class": response,
+    }
+
+
+def recovery_chain():
+    return {
+        "v1": [
+            v1_reset(40, 1), v1_reset(41, 2),
+        ],
+        "v2": [v2_session()],
+        "v3": [v3_api()],
+        "v4": [],
+    }
+
+
 def chain():
     return {
         "v1": [
@@ -113,6 +154,39 @@ class CrossContractCorrelationTests(unittest.TestCase):
         for events in cases:
             with self.subTest(events=events):
                 self.assertEqual(correlate_cross_contract_events(events), [])
+
+    def test_correlates_password_reset_session_and_api_auth_inconsistency(self):
+        incidents = correlate_cross_contract_events(recovery_chain())
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["correlation_rule_id"], "CORR-002")
+        self.assertEqual(
+            incidents[0]["stage_summary"],
+            [
+                "repeated_password_reset_requests",
+                "subsequent_session_creation",
+                "missing_or_invalid_authentication_with_allowed_api_access",
+            ],
+        )
+
+    def test_negative_recovery_chain_requires_allowed_successful_api_access(self):
+        events = recovery_chain()
+        events["v3"] = [v3_api(authorization="denied")]
+        self.assertEqual(correlate_cross_contract_events(events), [])
+        events = recovery_chain()
+        events["v1"] = events["v1"][:1]
+        self.assertEqual(correlate_cross_contract_events(events), [])
+
+    def test_one_batch_can_emit_distinct_correlated_incident_types(self):
+        events = chain()
+        recovery = recovery_chain()
+        events["v1"].extend(recovery["v1"])
+        events["v2"].extend(recovery["v2"])
+        events["v3"].extend(recovery["v3"])
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(
+            {item["correlation_rule_id"] for item in incidents},
+            {"CORR-001", "CORR-002"},
+        )
 
     def test_rejects_malformed_or_unknown_contract_batches(self):
         with self.assertRaises(CrossContractCorrelationError):
