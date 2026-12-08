@@ -1,6 +1,7 @@
 """Tests for the privacy-preserving synthetic request classifier."""
 import unittest
 
+from app.priority2_detections import detect_sql_injection_indicators
 from app.request_classifier import (
     FEATURE_CODES, RequestClassificationError,
     classify_synthetic_request, classify_synthetic_requests,
@@ -42,6 +43,15 @@ class RequestClassifierTests(unittest.TestCase):
         ]))
         self.assertNotIn("sqli", one["pattern_codes"])
         self.assertEqual(both["pattern_codes"], ["sqli"])
+
+    def test_classified_event_flows_into_existing_web_detector(self):
+        event = classify_synthetic_request(record([
+            "quote_delimiter_observed", "boolean_operator_pair_observed"
+        ]))
+        alerts = detect_sql_injection_indicators([event])
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["rule_id"], "WEB-001")
+        self.assertEqual(alerts[0]["pattern_code"], "sqli")
 
     def test_command_injection_requires_both_observations(self):
         partial = classify_synthetic_request(record([
