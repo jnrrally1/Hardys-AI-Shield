@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from app.event_contract_v4 import normalize_v4_events
+from app.storage import DEFAULT_DATABASE_PATH
 from app.priority3_evidence_verifier import (
     EVIDENCE_CONTRACT_VERSION, Priority3EvidenceError, verify_priority3_batch,
 )
@@ -40,6 +41,8 @@ def _path(value: str | Path) -> Path:
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise Priority3StoreError("An explicit Priority 3 database path is required")
     path = Path(value).expanduser()
+    if path.resolve(strict=False) == DEFAULT_DATABASE_PATH.resolve(strict=False):
+        raise Priority3StoreError("The legacy default database path is not permitted")
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Priority3StoreError("Database path must be a regular non-symlink file")
     return path
@@ -210,6 +213,8 @@ def get_priority3_evidence_set(database_path: str | Path, evidence_set_id: str) 
         return {"evidence_set_id": evidence_set_id, "created_at": row["created_at"],
                 "events": events, "alerts": alerts, "event_digest": event_digest,
                 "evidence_digest": evidence_digest}
+    except Priority3StoreNotFound:
+        raise
     except (json.JSONDecodeError, TypeError, ValueError, KeyError):
         raise Priority3StoreError("Stored Priority 3 evidence is invalid") from None
     finally:
