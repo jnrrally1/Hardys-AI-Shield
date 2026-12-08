@@ -172,3 +172,17 @@ Persistence integration tests use unique temporary databases. They do not read o
 ## Limitations
 
 This prototype demonstrates strict simulated-data handling and basic local alert review. Its rules are educational examples, not evidence about any real incident. It is not production-ready, has no live data ingestion, no identity or access-control layer, and has not been evaluated or adopted by the University of Ghana.
+
+
+## Documentation and handover
+
+The operator workflow and technical handover are documented in [`docs/stage-8/`](docs/stage-8/):
+
+- [User and operator guide](docs/stage-8/8.2-user-and-operator-guide.md)
+- [Architecture and security boundaries](docs/stage-8/8.3-architecture-and-security-boundaries.md)
+- [Local demonstration runbook](docs/stage-8/8.4-local-demonstration-runbook.md)
+- [Demonstration script and presentation source](docs/stage-8/8.5-demonstration-script-and-presentation.md)
+- [Project handover and release-readiness checklist](docs/stage-8/8.6-project-handover-and-release-readiness-checklist.md)
+- [Final documentation and repository consistency audit](docs/stage-8/8.7-final-documentation-and-repository-consistency-audit.md)
+
+**Current status:** repository implementation and automated-test work through Stage 8.5 is merged and CI-verified. Stage 7.5 measured performance acceptance remains pending the local benchmark reports, analysis, and `accepted=true` gate. The project remains an offline educational prototype, not a production or official University of Ghana system.
