@@ -24,7 +24,7 @@ No network calls, automatic blocking, account actions, or production deployment 
 | Rule | Detection | Initial default | Limitation |
 |---|---|---:|---|
 | WEB-001 — traversal-indicator burst | Repeated normalized traversal indicator codes for one synthetic source within a rolling window | 3 indicators / 300 seconds | A normalized indicator is not proof that traversal succeeded |
-| WEB-002 — injection-indicator burst | Repeated normalized injection indicator codes for one source, grouped by route template | 3 indicators / 300 seconds | No payload inspection or exploit confirmation; indicator categories only |
+| WEB-002 — injection-indicator burst | Repeated requests carrying one or more normalized injection indicator codes for one source, grouped by route template | 3 requests / 300 seconds | No payload inspection or exploit confirmation; indicator categories only |
 | WEB-003 — disallowed method/route attempts | Repeated requests where the synthetic route policy marks the method as disallowed | 3 attempts / 300 seconds | Depends on a supplied synthetic route-policy result |
 | WEB-004 — HTTP error burst | High count of 4xx/5xx responses for one source and route template | 10 responses / 120 seconds | May reflect client errors or test activity, not an attack |
 
