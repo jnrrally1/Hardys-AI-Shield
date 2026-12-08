@@ -65,4 +65,4 @@ The first implementation batches are present on this branch:
 - Batch 2: AUTH-007, ACCOUNT-004, ACCOUNT-005.
 - Batch 3: ACCOUNT-006.
 
-Implementation remains isolated in `app/additional_rules/authentication.py`. Tests are in `tests/test_additional_authentication_rules.py`. These functions do not yet integrate with persistent alert storage, dashboard projections, or the Stage 6.5 verifier. Those are explicit follow-on gates; no rule is considered fully integrated or accepted until its versioned evidence contract, independent replay, and branch CI pass.
+Implementation remains isolated in `app/additional_rules/authentication.py`. Tests are in `tests/test_additional_authentication_rules.py`. These functions do not yet integrate with persistent alert storage, dashboard projections, or an independent replay verifier. The isolated evidence contract design is specified in [Priority 1 Evidence Contract v1](priority-1-evidence-contract-v1.md); implementation and tests remain pending. Those are explicit follow-on gates; no rule is considered fully integrated or accepted until its versioned evidence contract, independent replay, and branch CI pass.
