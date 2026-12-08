@@ -30,6 +30,7 @@ from app.evidence_verifier import (
     verify_detection_evidence_batch,
 )
 from app.log_parser import normalize_events
+from app.storage import _canonical_sql
 
 EVIDENCE_STORE_SCHEMA_VERSION = 4
 EVIDENCE_ENVELOPE_VERSION = "2.0"
@@ -120,6 +121,15 @@ def _unique_pairs(pairs):
     return result
 
 
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _canonical_json(value: Any) -> str:
     try:
         return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
@@ -165,8 +175,9 @@ def create_fresh_evidence_database(database_path: str | Path) -> Path:
         marker = _marker_path(path)
         marker_fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         marker_identity = os.fstat(marker_fd)
-        if _occupied(path) and not (path.exists() is False and marker.exists()):
-            raise EvidenceStorePathOccupied("A database path became occupied during setup")
+        sidecars = [Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+        if path.exists() or path.is_symlink() or any(item.exists() or item.is_symlink() for item in sidecars):
+            raise EvidenceStorePathOccupied("A database or SQLite sidecar appeared during setup")
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         os.close(fd)
         store_id = str(uuid.uuid4())
@@ -258,14 +269,14 @@ def verify_evidence_database(database_path: str | Path) -> None:
             raise ValueError("Evidence table set mismatch")
         for name, ddl in tables.items():
             row = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
-            if row is None or " ".join(row[0].split()) != " ".join(ddl.split()):
+            if row is None or _canonical_sql(row[0]) != _canonical_sql(ddl):
                 raise ValueError("Evidence table definition mismatch")
         actual_triggers = {row[0]: row[1] for row in connection.execute(
             "SELECT name, sql FROM sqlite_master WHERE type='trigger'")}
         if set(actual_triggers) != set(triggers):
             raise ValueError("Evidence trigger set mismatch")
         for name, ddl in triggers.items():
-            if " ".join(actual_triggers[name].split()) != " ".join(ddl.split()):
+            if _canonical_sql(actual_triggers[name]) != _canonical_sql(ddl):
                 raise ValueError("Evidence trigger definition mismatch")
         if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
             raise ValueError("Evidence foreign-key check failed")
@@ -497,7 +508,7 @@ def get_detection_evidence_set(database_path: str | Path, evidence_set_id: str) 
         if row["envelope_json"] is None or len(row["envelope_json"].encode("utf-8")) > MAX_ENVELOPE_BYTES:
             raise EvidenceStoreIntegrityError("Evidence envelope is missing or oversized")
         try:
-            envelope = json.loads(row["envelope_json"], object_pairs_hook=_unique_pairs)
+            envelope = json.loads(row["envelope_json"], object_pairs_hook=_unique_pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON constant")) )
         except (json.JSONDecodeError, TypeError):
             raise EvidenceStoreIntegrityError("Evidence envelope JSON is malformed") from None
         _validate_envelope(envelope)
