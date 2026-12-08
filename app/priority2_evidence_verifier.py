@@ -32,6 +32,9 @@ _MESSAGES = {
     "API-009": "A fictional API client received repeated explicit rate-limit decisions within the configured window.",
     "API-010": "An API request was authorized despite a missing or invalid authentication classification; this is an inconsistency indicator, not proof of bypass.",
     "DATA-001": "A fictional account read an unusually large synthetic record volume in one data category within the configured window.",
+    "DATA-002": "A fictional account retrieved a large aggregate volume of synthetic records across data categories within the configured window.",
+    "DATA-003": "A fictional account accessed a synthetic sensitive or restricted data category; this is a review indicator, not proof of misuse.",
+    "DATA-004": "A fictional account performed repeated synthetic download operations within the configured window.",
 }
 
 
@@ -451,6 +454,108 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "operation_ref": representative["operation_ref"],
                     "record_category": category, "simulated_source_id": source,
                     "record_count_total": total, "minimum_record_count": 1000,
+                })
+    # DATA-002: aggregate allowed read/download volume across categories.
+    bulk_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] in {"read", "download"}
+                and event["authorization_decision"] == "allowed"):
+            bulk_groups.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    for (username, source), members in sorted(bulk_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=600)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            total = sum(item["record_count"] for item in selected)
+            candidates.append((total, len(selected), endpoint, selected))
+        if candidates:
+            total, _, endpoint, selected = min(
+                candidates,
+                key=lambda item: (
+                    -item[0], -item[1], item[2],
+                    tuple(row["event_id"] for row in item[3]),
+                ),
+            )
+            if total >= 5000:
+                representative = selected[-1]
+                spec = RULES["DATA-002"]
+                expected.append({
+                    "rule_id": "DATA-002", "rule": spec["name"],
+                    "username": username, "count": len(selected),
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 600, "severity": spec["severity"],
+                    "message": _MESSAGES["DATA-002"],
+                    "operation_ref": representative["operation_ref"],
+                    "record_category": representative["record_category"],
+                    "simulated_source_id": source,
+                    "record_count_total": total, "minimum_record_count": 5000,
+                })
+
+    # DATA-003: allowed access to synthetic sensitive finance/identity categories.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed"
+                and event["authorization_decision"] == "allowed"
+                and event["sensitivity"] in {"sensitive", "restricted"}
+                and event["record_category"] in {"finance", "identity"}):
+            spec = RULES["DATA-003"]
+            expected.append({
+                "rule_id": "DATA-003", "rule": spec["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["DATA-003"],
+                "operation_ref": event["operation_ref"],
+                "record_category": event["record_category"],
+                "sensitivity": event["sensitivity"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+            })
+
+    # DATA-004: repeated allowed downloads per account/source/category.
+    download_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "download"
+                and event["authorization_decision"] == "allowed"):
+            download_groups.setdefault(
+                (event["username"], event["simulated_source_id"], event["record_category"]), []
+            ).append(event)
+    for (username, source, category), members in sorted(download_groups.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            candidates.append((len(selected), endpoint, selected))
+        if candidates:
+            count, endpoint, selected = min(
+                candidates,
+                key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])),
+            )
+            if count >= 5:
+                representative = selected[-1]
+                spec = RULES["DATA-004"]
+                expected.append({
+                    "rule_id": "DATA-004", "rule": spec["name"],
+                    "username": username, "count": count,
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["DATA-004"],
+                    "operation_ref": representative["operation_ref"],
+                    "record_category": category, "simulated_source_id": source,
+                    "minimum_count": 5,
                 })
     return expected
 
