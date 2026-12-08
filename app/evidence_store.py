@@ -367,7 +367,8 @@ def _validate_envelope(envelope: Any) -> None:
         raise EvidenceStoreIntegrityError("Evidence events are not in canonical batch order")
     if any(event["simulated"] is not True for event in normalized_events):
         raise EvidenceStoreIntegrityError("Evidence store accepts simulated events only")
-    if (type(envelope["decision"].get("record_count")) is not int
+    if (not isinstance(envelope["decision"], dict)
+            or type(envelope["decision"].get("record_count")) is not int
             or envelope["decision"] != {
                 "rule_ids": sorted({r.get("rule_id") for r in envelope["evidence_records"] if isinstance(r, dict)}),
                 "record_count": len(envelope["evidence_records"]),
@@ -379,9 +380,13 @@ def _validate_envelope(envelope: Any) -> None:
         "canonicalization_version", "event_digest_algorithm", "event_digest"
     }:
         raise EvidenceStoreIntegrityError("Batch binding is malformed")
-    if (batch["batch_contract_version"] != 1 or batch["batch_schema_version"] != 3
+    if (type(batch["batch_contract_version"]) is not int or batch["batch_contract_version"] != 1
+            or type(batch["batch_schema_version"]) is not int or batch["batch_schema_version"] != 3
             or batch["canonicalization_version"] != BATCH_CANONICALIZATION_VERSION
-            or batch["event_digest_algorithm"] != "sha256"):
+            or batch["event_digest_algorithm"] != "sha256"
+            or not isinstance(batch["event_digest"], str)
+            or len(batch["event_digest"]) != 64
+            or any(ch not in "0123456789abcdef" for ch in batch["event_digest"])):
         raise EvidenceStoreIntegrityError("Batch binding version is unsupported")
     try:
         batch_id = str(uuid.UUID(batch["batch_id"]))
@@ -392,7 +397,7 @@ def _validate_envelope(envelope: Any) -> None:
     config = envelope["configuration_binding"]
     if not isinstance(config, dict) or set(config) != {"schema_version", "canonicalization_version", "snapshot_id", "digest", "content"}:
         raise EvidenceStoreIntegrityError("Configuration binding is malformed")
-    if config["schema_version"] != 1 or config["canonicalization_version"] != CONFIG_CANONICALIZATION:
+    if type(config["schema_version"]) is not int or config["schema_version"] != 1 or config["canonicalization_version"] != CONFIG_CANONICALIZATION:
         raise EvidenceStoreIntegrityError("Configuration version is unsupported")
     validated_config = _validate_configuration(config["content"])
     if validated_config != config["content"]:
@@ -403,7 +408,7 @@ def _validate_envelope(envelope: Any) -> None:
     baseline = envelope["baseline_binding"]
     if not isinstance(baseline, dict) or set(baseline) != {"schema_version", "canonicalization_version", "snapshot_id", "digest", "content"}:
         raise EvidenceStoreIntegrityError("Baseline binding is malformed")
-    if baseline["schema_version"] != 1 or baseline["canonicalization_version"] != BASELINE_CANONICALIZATION:
+    if type(baseline["schema_version"]) is not int or baseline["schema_version"] != 1 or baseline["canonicalization_version"] != BASELINE_CANONICALIZATION:
         raise EvidenceStoreIntegrityError("Baseline version is unsupported")
     _validate_baseline(baseline["content"], config["content"]["AUTH-003"]["baseline_version"])
     expected_baseline_digest = _domain_digest("ug-ienabler-ai-shield/baseline", BASELINE_CANONICALIZATION, baseline["content"])
