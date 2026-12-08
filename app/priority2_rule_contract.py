@@ -138,7 +138,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
     endpoint_choices = (
         {"profile_read", "enrolment_read", "results_read", "finance_read",
          "account_update", "admin_role", "data_export", "unknown"}
-        if rule_id in aggregate_rules else
+        if rule_id.startswith("API-") else
         {"home", "login", "account", "enrolment", "results", "finance",
          "admin_console", "upload", "download", "unknown"}
     )
@@ -204,9 +204,11 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 "account_update", "admin_role", "data_export",
             },
         }
-        if (alert["actor_role"] not in role_policy
+        if (not isinstance(alert["actor_role"], str)
+                or alert["actor_role"] not in role_policy
                 or not isinstance(alert["target_username"], str)
                 or alert["target_username"] not in VALID_USERNAMES
+                or not isinstance(alert["authorization_decision"], str)
                 or alert["authorization_decision"] not in {"allowed", "denied"}
                 or type(alert["policy_version"]) is not int
                 or alert["policy_version"] != 1
