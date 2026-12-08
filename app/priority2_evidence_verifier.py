@@ -26,6 +26,9 @@ _MESSAGES = {
     "API-003": "One fictional API account and simulated source received repeated denied API authorization decisions.",
     "API-004": "One synthetic token reference appeared across multiple fictional accounts or an unusual number of simulated sources; this does not establish token theft or ownership.",
     "API-005": "An API request fell outside the supplied versioned synthetic role-to-endpoint policy; the recorded authorization outcome is shown without inferring access.",
+    "API-006": "An API request carried an unexpected or malformed synthetic parameter-profile classification; no parameter values are retained.",
+    "API-007": "An API request produced a server-error or unexpected response classification.",
+    "API-008": "One simulated source accessed multiple distinct fictional target accounts within the configured window.",
 }
 
 
@@ -280,6 +283,76 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "authorization_decision": event["authorization_decision"],
                 "policy_version": 1,
             })
+    # API-006 and API-007: event-level categorical indicators.
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if event["event_type"] != "api_request_observed":
+            continue
+        if event["parameter_profile"] in {"unexpected", "malformed"}:
+            spec = RULES["API-006"]
+            expected.append({
+                "rule_id": "API-006", "rule": spec["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["API-006"],
+                "request_ref": event["request_ref"],
+                "endpoint_class": event["endpoint_class"],
+                "parameter_profile": event["parameter_profile"],
+            })
+        if event["response_class"] in {"server_error", "unexpected", "unexpected_shape"}:
+            spec = RULES["API-007"]
+            expected.append({
+                "rule_id": "API-007", "rule": spec["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["API-007"],
+                "request_ref": event["request_ref"],
+                "endpoint_class": event["endpoint_class"],
+                "response_class": event["response_class"],
+            })
+
+    # API-008: independent replay of distinct target accounts per source.
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed":
+            by_source.setdefault(event["simulated_source_id"], []).append(event)
+    for source, members in sorted(by_source.items()):
+        ordered = sorted(members, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            targets = sorted({item["target_username"] for item in selected})
+            candidates.append((len(targets), len(selected), endpoint, selected, targets))
+        if candidates:
+            _, _, endpoint, selected, targets = min(
+                candidates,
+                key=lambda item: (
+                    -item[0], -item[1], item[2],
+                    tuple(row["event_id"] for row in item[3]),
+                ),
+            )
+            if len(targets) >= 3:
+                representative = selected[-1]
+                spec = RULES["API-008"]
+                expected.append({
+                    "rule_id": "API-008", "rule": spec["name"],
+                    "username": representative["username"], "count": len(selected),
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["API-008"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "simulated_source_id": source,
+                    "distinct_target_count": len(targets),
+                    "target_usernames": targets, "minimum_targets": 3,
+                })
     return expected
 
 
