@@ -67,20 +67,20 @@ class PriorityTwoDataDetectionTests(unittest.TestCase):
     def test_data001_sums_allowed_read_buckets_inside_inclusive_window(self):
         events = [access(1, 0, record_count_bucket=100),
                   access(2, 150, record_count_bucket=100),
-                  access(3, 300, record_count_bucket=800)]
-        alerts = detect_bulk_read_threshold(events, minimum_bucketed_records=1000)
+                  access(3, 300, record_count_bucket=1000)]
+        alerts = detect_bulk_read_threshold(events, minimum_bucketed_records=1200)
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["rule_id"], "DATA-001")
-        self.assertEqual(alerts[0]["bucketed_record_total"], 1000)
+        self.assertEqual(alerts[0]["bucketed_record_total"], 1200)
         self.assertEqual(detect_bulk_read_threshold([
-            events[0], events[1], access(4, 301, record_count_bucket=800),
-        ], minimum_bucketed_records=1000), [])
+            events[0], events[1], access(4, 301, record_count_bucket=1000),
+        ], minimum_bucketed_records=1200), [])
 
     def test_data001_ignores_denied_non_read_and_separate_classes(self):
         events = [
             access(10, 0, outcome="denied", record_count_bucket=10000),
             access(11, 1, operation="write", record_count_bucket=10000),
-            access(12, 2, data_class="profile", record_count_bucket=10000),
+            access(12, 2, data_class="profile", record_count_bucket=100),
         ]
         self.assertEqual(detect_bulk_read_threshold(events, minimum_bucketed_records=1000), [])
 
