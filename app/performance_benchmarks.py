@@ -1,4 +1,4 @@
-""""Reproducible offline benchmarks for the six fictional detection rules."""
+"""Reproducible offline benchmarks for the six fictional detection rules."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
+import math
 import os
 import platform
 import statistics
@@ -154,9 +155,10 @@ def run_detector_benchmarks(
         raise ValueError("warmups must be an integer of at least 2")
     if type(repetitions) is not int or repetitions < 7:
         raise ValueError("repetitions must be an integer of at least 7")
-    if (isinstance(cutoff_seconds, bool) or not isinstance(cutoff_seconds, (int, float))
-            or cutoff_seconds <= 0):
-        raise ValueError("cutoff_seconds must be positive")
+    if (isinstance(cutoff_seconds, bool)
+            or not isinstance(cutoff_seconds, (int, float))
+            or not math.isfinite(cutoff_seconds) or cutoff_seconds <= 0):
+        raise ValueError("cutoff_seconds must be a finite positive number")
 
     labelled = run_evaluation()
     if not labelled["passed"]:
@@ -170,8 +172,8 @@ def run_detector_benchmarks(
             events = workload["events"]
             operations = _operations(events)
 
-            # Independent cross-check: aggregate dispatch must equal each individual
-            # detector's output before any timing is accepted for this workload.
+            # Aggregate dispatch must equal each individual detector's output before
+            # any timing is accepted for this workload.
             individual_outputs = {
                 rule_id: operations[rule_id]() for rule_id in RULE_IDS
             }
