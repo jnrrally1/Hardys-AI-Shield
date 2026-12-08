@@ -1,5 +1,6 @@
 """Isolated first-batch Priority 2 web request indicators."""
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.event_contract_v3 import normalize_v3_events
@@ -15,6 +16,9 @@ _MESSAGES = {
     "WEB-007": "A synthetic web request was classified as using an unusual or nonexistent path category; this may be a probing indicator, not proof of enumeration.",
     "WEB-008": "A synthetic web request targeted an endpoint category classified as restricted; this does not establish successful access.",
     "WEB-009": "A synthetic web request used a method outside the documented synthetic endpoint-method policy.",
+    "WEB-010": "A synthetic web request had malformed request metadata or an unexpected response classification.",
+    "API-001": "One fictional API account and simulated source produced an unusually high request count in a short window.",
+    "API-002": "One fictional API account and simulated source accessed many distinct API endpoint classes in a short window.",
 }
 
 
@@ -157,3 +161,135 @@ def detect_suspicious_http_method_usage(events: Any) -> list[dict[str, Any]]:
         and event["endpoint_class"] in _METHOD_POLICY_V1
         and event["http_method"] not in _METHOD_POLICY_V1[event["endpoint_class"]]
     ]
+
+
+
+def detect_malformed_request_anomalies(events: Any) -> list[dict[str, Any]]:
+    """WEB-010: one finding for malformed request metadata or unexpected response class."""
+    batch = normalize_v3_events(events)
+    return [
+        _alert(
+            "WEB-010", event,
+            request_shape=event["request_shape"],
+            response_class=event["response_class"],
+        )
+        for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"]))
+        if event["event_type"] == "web_request_observed"
+        and (
+            event["request_shape"] == "malformed"
+            or event["response_class"] in {"unexpected", "unexpected_shape"}
+        )
+    ]
+
+
+def _best_api_window(
+    events: list[dict[str, Any]], seconds: int, distinct_endpoints: bool = False,
+) -> tuple[list[dict[str, Any]], datetime, int] | None:
+    ordered = sorted(events, key=lambda item: (item["timestamp"], item["event_id"]))
+    endpoints = sorted({
+        datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+        for item in ordered
+    })
+    candidates = []
+    for endpoint in endpoints:
+        start = endpoint - timedelta(seconds=seconds)
+        members = [
+            item for item in ordered
+            if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+        ]
+        score = len({item["endpoint_class"] for item in members}) if distinct_endpoints else len(members)
+        candidates.append((score, len(members), endpoint, members))
+    if not candidates:
+        return None
+    score, _, endpoint, members = min(
+        candidates,
+        key=lambda item: (
+            -item[0], -item[1], item[2],
+            tuple(event["event_id"] for event in item[3]),
+        ),
+    )
+    return members, endpoint, score
+
+
+def _api_groups(events: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed":
+            key = (event["username"], event["simulated_source_id"])
+            grouped.setdefault(key, []).append(event)
+    return grouped
+
+
+def detect_excessive_api_requests(
+    events: Any, minimum_requests: int = 20, time_window_seconds: int = 60,
+) -> list[dict[str, Any]]:
+    """API-001: excessive API request count per fictional account/source pair."""
+    if type(minimum_requests) is not int or not 2 <= minimum_requests <= 10_000:
+        raise ValueError("minimum_requests must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    alerts = []
+    for (username, source), members in sorted(_api_groups(batch).items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_requests:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-001",
+            "rule": RULES["API-001"]["name"],
+            "username": username,
+            "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-001"]["severity"],
+            "message": _MESSAGES["API-001"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "simulated_source_id": source,
+            "minimum_count": minimum_requests,
+        })
+    return alerts
+
+
+def detect_api_endpoint_enumeration(
+    events: Any, minimum_endpoints: int = 5, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """API-002: distinct API endpoint-class fan-out per fictional account/source pair."""
+    if type(minimum_endpoints) is not int or not 2 <= minimum_endpoints <= 8:
+        raise ValueError("minimum_endpoints must be an integer from 2 through 8")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    alerts = []
+    for (username, source), members in sorted(_api_groups(batch).items()):
+        best = _best_api_window(members, time_window_seconds, distinct_endpoints=True)
+        if best is None:
+            continue
+        selected, endpoint, distinct_count = best
+        endpoint_classes = sorted({event["endpoint_class"] for event in selected})
+        if distinct_count < minimum_endpoints:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "API-002",
+            "rule": RULES["API-002"]["name"],
+            "username": username,
+            "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["API-002"]["severity"],
+            "message": _MESSAGES["API-002"],
+            "request_ref": representative["request_ref"],
+            "endpoint_class": representative["endpoint_class"],
+            "simulated_source_id": source,
+            "distinct_endpoint_count": distinct_count,
+            "endpoint_classes": endpoint_classes,
+            "minimum_endpoints": minimum_endpoints,
+        })
+    return alerts
