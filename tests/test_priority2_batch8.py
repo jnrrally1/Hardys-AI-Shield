@@ -107,7 +107,7 @@ class Priority2BatchEightTests(unittest.TestCase):
     def test_independent_replay_verifies_all_three_batch_eight_rules(self):
         events = [
             data_event(60, 0, username="fictional_user_01",
-                       simulated_source_id="sim_src_01", operation_type="read",
+                       simulated_source_id="sim_src_01", operation_type="download",
                        record_category="profile", record_count=2500),
             data_event(61, 600, username="fictional_user_01",
                        simulated_source_id="sim_src_01", operation_type="download",
