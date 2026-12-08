@@ -1,4 +1,5 @@
 """Schema-v4 evidence-store tests; all fixtures are fictional simulated data."""
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -124,9 +125,15 @@ class PersistedEvidenceStoreTests(unittest.TestCase):
         connection = sqlite3.connect(self.evidence_path)
         try:
             connection.execute("DROP TRIGGER detection_evidence_sets_no_update")
+            stored = connection.execute(
+                "SELECT canonical_envelope FROM detection_evidence_sets WHERE evidence_set_id=?",
+                (saved["evidence_set_id"],),
+            ).fetchone()[0]
+            altered = json.loads(stored)
+            altered["evidence_records"][0]["display_message"] += " altered"
             connection.execute(
                 "UPDATE detection_evidence_sets SET canonical_envelope=? WHERE evidence_set_id=?",
-                ('{"tampered":true}', saved["evidence_set_id"]),
+                (json.dumps(altered, sort_keys=True, separators=(",", ":")), saved["evidence_set_id"]),
             )
             connection.execute(TRIGGERS["detection_evidence_sets_no_update"])
             connection.commit()
