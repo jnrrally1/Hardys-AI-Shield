@@ -55,3 +55,14 @@ No credentials, tokens, real session identifiers, IP addresses, student/staff id
 ## Safety and interpretation
 
 All tests use fictional simulated events and temporary test resources. No live UG/iEnabler connection, scanning, probing, external service, or real account data is permitted. Alerts indicate patterns requiring review, not proof of malicious activity, account takeover, causation, or authorization failure.
+
+
+## Implementation status — Priority 1
+
+The first implementation batches are present on this branch:
+
+- Batch 1: AUTH-004, AUTH-005, AUTH-006.
+- Batch 2: AUTH-007, ACCOUNT-004, ACCOUNT-005.
+- Batch 3: ACCOUNT-006.
+
+Implementation remains isolated in `app/additional_rules/authentication.py`. Tests are in `tests/test_additional_authentication_rules.py`. These functions do not yet integrate with persistent alert storage, dashboard projections, or the Stage 6.5 verifier. Those are explicit follow-on gates; no rule is considered fully integrated or accepted until its versioned evidence contract, independent replay, and branch CI pass.
