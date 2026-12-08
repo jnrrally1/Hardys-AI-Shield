@@ -340,3 +340,243 @@ def verify_batch_database(database_path: str | Path) -> None:
     finally:
         if connection is not None:
             connection.close()
+
+
+class BatchConflict(BatchStoreError):
+    """A batch ID or globally unique event/alert ID is already recorded."""
+
+
+class BatchNotFound(BatchStoreError):
+    """The requested batch ID is not present in the verified batch store."""
+
+
+class BatchIntegrityError(BatchStoreError):
+    """Persisted batch content does not match its recorded membership or digest."""
+
+
+def _batch_connection(database_path: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
+    verify_batch_database(database_path)
+    path = Path(database_path).expanduser()
+    target = path.resolve().as_uri() + ("?mode=ro" if read_only else "")
+    connection = sqlite3.connect(target, uri=read_only, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+        connection.close()
+        raise BatchStoreError("Batch database foreign-key enforcement is unavailable")
+    if read_only:
+        connection.execute("PRAGMA query_only = ON")
+    return connection
+
+
+def persist_detection_batch(
+    database_path: str | Path,
+    batch_id: str,
+    events: Any,
+    alerts: Any,
+    *,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Atomically persist exact event and alert membership for one detection run."""
+    from app.log_parser import normalize_events
+
+    canonical_id = _canonical_batch_id(batch_id)
+    normalized = normalize_events(events)
+    if not isinstance(alerts, (list, tuple)):
+        raise ValueError("Alerts must be a list or tuple")
+    event_by_id = {event["event_id"]: event for event in normalized}
+    if created_at is None:
+        created_at = format_utc_timestamp(datetime.now(timezone.utc))
+    if not isinstance(created_at, str) or not _TIMESTAMP.fullmatch(created_at):
+        raise ValueError("Batch creation timestamp must use canonical UTC format")
+    try:
+        datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise ValueError("Batch creation timestamp is invalid") from None
+
+    prepared = []
+    for alert in alerts:
+        record = _prepare_alert(alert, default_window_seconds=300)
+        if any(event_id not in event_by_id for event_id in record["related_event_ids"]):
+            raise ValueError("Alert references an event outside this detection batch")
+        prepared.append(record)
+    if len({record["alert_id"] for record in prepared}) != len(prepared):
+        raise ValueError("Duplicate alert IDs are not accepted")
+
+    digest = calculate_batch_digest(canonical_id, normalized)
+    connection = _batch_connection(database_path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """INSERT INTO detection_batches
+            (batch_id, batch_contract_version, canonicalization_version, created_at,
+             event_count, alert_count, event_digest_algorithm, event_digest, simulated_only, state)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'writing')""",
+            (canonical_id, BATCH_CONTRACT_VERSION, CANONICALIZATION_VERSION,
+             created_at, len(normalized), len(prepared), DIGEST_ALGORITHM, digest),
+        )
+        connection.executemany(
+            """INSERT INTO security_events
+            (event_id, username, event_type, simulated_source_id, timestamp, simulated)
+            VALUES (?, ?, ?, ?, ?, 1)""",
+            [(item["event_id"], item["username"], item["event_type"],
+              item["simulated_source_id"], item["timestamp"]) for item in normalized],
+        )
+        ordered = sorted(normalized, key=lambda item: (item["timestamp"], item["event_id"]))
+        connection.executemany(
+            "INSERT INTO detection_batch_events(batch_id, event_id, ordinal) VALUES (?, ?, ?)",
+            [(canonical_id, item["event_id"], ordinal) for ordinal, item in enumerate(ordered)],
+        )
+        _insert_alert_records(connection, prepared)
+        connection.executemany(
+            "INSERT INTO detection_batch_alerts(batch_id, alert_id) VALUES (?, ?)",
+            [(canonical_id, item["alert_id"]) for item in prepared],
+        )
+        connection.execute(
+            "UPDATE detection_batches SET state = 'finalized' WHERE batch_id = ?",
+            (canonical_id,),
+        )
+        connection.commit()
+        return {
+            "batch_id": canonical_id,
+            "created_at": created_at,
+            "event_count": len(normalized),
+            "alert_count": len(prepared),
+            "event_digest_algorithm": DIGEST_ALGORITHM,
+            "event_digest": digest,
+            "state": "finalized",
+        }
+    except ValueError:
+        connection.rollback()
+        raise
+    except sqlite3.IntegrityError:
+        connection.rollback()
+        raise BatchConflict("Batch ID, event ID, alert ID, or relationship conflicts with stored data") from None
+    except sqlite3.Error:
+        connection.rollback()
+        raise BatchStoreError("Could not atomically persist the detection batch") from None
+    finally:
+        connection.close()
+
+
+def get_detection_batch(database_path: str | Path, batch_id: str) -> dict[str, Any]:
+    """Reload and verify a complete finalized batch from persistent membership."""
+    canonical_id = _canonical_batch_id(batch_id)
+    connection = _batch_connection(database_path, read_only=True)
+    try:
+        batch = connection.execute(
+            "SELECT * FROM detection_batches WHERE batch_id = ?", (canonical_id,)
+        ).fetchone()
+        if batch is None:
+            raise BatchNotFound("The requested detection batch was not found")
+        if batch["state"] != "finalized" or batch["simulated_only"] != 1:
+            raise BatchIntegrityError("The requested detection batch is not finalized simulated data")
+        event_rows = connection.execute(
+            """SELECT se.event_id, se.username, se.event_type, se.simulated_source_id,
+                      se.timestamp, se.simulated, dbe.ordinal
+               FROM detection_batch_events AS dbe
+               LEFT JOIN security_events AS se ON se.event_id = dbe.event_id
+               WHERE dbe.batch_id = ? ORDER BY dbe.ordinal""",
+            (canonical_id,),
+        ).fetchall()
+        if any(row["event_id"] is None for row in event_rows):
+            raise BatchIntegrityError("A persisted batch event is missing")
+        if [row["ordinal"] for row in event_rows] != list(range(len(event_rows))):
+            raise BatchIntegrityError("Persisted event membership ordering is incomplete")
+        events = [{field: row[field] for field in EVENT_FIELDS} for row in event_rows]
+        alert_rows = connection.execute(
+            """SELECT a.alert_id, a.username, a.rule_id, a.severity, a.description,
+                      a.detection_timestamp
+               FROM detection_batch_alerts AS dba
+               LEFT JOIN alerts AS a ON a.alert_id = dba.alert_id
+               WHERE dba.batch_id = ? ORDER BY a.alert_id""",
+            (canonical_id,),
+        ).fetchall()
+        if any(row["alert_id"] is None for row in alert_rows):
+            raise BatchIntegrityError("A persisted batch alert is missing")
+        event_ids = {event["event_id"] for event in events}
+        alerts = []
+        for row in alert_rows:
+            links = connection.execute(
+                "SELECT event_id FROM alert_events WHERE alert_id = ? ORDER BY rowid",
+                (row["alert_id"],),
+            ).fetchall()
+            linked_ids = [item["event_id"] for item in links]
+            if not linked_ids or len(linked_ids) != len(set(linked_ids)) or not set(linked_ids).issubset(event_ids):
+                raise BatchIntegrityError("An alert references missing or out-of-batch events")
+            alerts.append({
+                "alert_id": row["alert_id"],
+                "username": row["username"],
+                "rule_id": row["rule_id"],
+                "severity": row["severity"],
+                "description": row["description"],
+                "detection_timestamp": row["detection_timestamp"],
+                "related_event_ids": linked_ids,
+            })
+        if len(events) != batch["event_count"] or len(alerts) != batch["alert_count"]:
+            raise BatchIntegrityError("Persisted batch counts do not match membership")
+        if calculate_batch_digest(canonical_id, events) != batch["event_digest"]:
+            raise BatchIntegrityError("Persisted batch content does not match its digest")
+        return {
+            "batch_id": batch["batch_id"],
+            "batch_contract_version": batch["batch_contract_version"],
+            "canonicalization_version": batch["canonicalization_version"],
+            "created_at": batch["created_at"],
+            "event_count": batch["event_count"],
+            "alert_count": batch["alert_count"],
+            "event_digest_algorithm": batch["event_digest_algorithm"],
+            "event_digest": batch["event_digest"],
+            "simulated_only": bool(batch["simulated_only"]),
+            "state": batch["state"],
+            "events": events,
+            "alerts": alerts,
+            "provenance_status": "locally_recorded_integrity_checked_not_authenticated",
+        }
+    except BatchStoreError:
+        raise
+    except (sqlite3.Error, TypeError, ValueError, KeyError):
+        raise BatchIntegrityError("The persisted detection batch could not be verified") from None
+    finally:
+        connection.close()
+
+
+def inspect_legacy_batch_history(database_path: str | Path) -> dict[str, Any]:
+    """Read-only classify schema-v2 records without inventing batch membership."""
+    if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
+        raise BatchStoreError("An explicit legacy database path is required")
+    path = Path(database_path).expanduser()
+    connection = None
+    try:
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("Legacy database is unavailable")
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        connection.execute("PRAGMA query_only = ON")
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        if tables != set(EXPECTED_TABLE_DEFINITIONS):
+            raise ValueError("Database is not the expected schema-v2 store")
+        for table, expected_sql in EXPECTED_TABLE_DEFINITIONS.items():
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            if row is None or _canonical_sql(row[0]) != _canonical_sql(expected_sql):
+                raise ValueError("Legacy schema definition is not recognized")
+        event_count = connection.execute("SELECT count(*) FROM security_events").fetchone()[0]
+        alert_count = connection.execute("SELECT count(*) FROM alerts").fetchone()[0]
+        return {
+            "schema_version": 2,
+            "event_count": event_count,
+            "alert_count": alert_count,
+            "batch_membership": "unknown_unverifiable",
+            "migration_performed": False,
+            "retrospective_batch_ids_assigned": False,
+            "historical_records_modified": False,
+        }
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise BatchStoreError("Legacy batch history could not be safely classified") from None
+    finally:
+        if connection is not None:
+            connection.close()
