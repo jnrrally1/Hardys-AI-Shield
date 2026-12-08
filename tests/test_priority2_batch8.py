@@ -112,7 +112,7 @@ class Priority2BatchEightTests(unittest.TestCase):
             data_event(61, 600, username="fictional_user_01",
                        simulated_source_id="sim_src_01", operation_type="download",
                        record_category="finance", record_count=2500),
-            data_event(62, 1, username="fictional_user_02",
+            data_event(62, 1, username="fictional_user_02", owner_username="fictional_user_02",
                        simulated_source_id="sim_src_02", operation_type="read",
                        record_category="identity", sensitivity="sensitive"),
         ]
