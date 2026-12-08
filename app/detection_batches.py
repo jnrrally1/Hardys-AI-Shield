@@ -232,6 +232,7 @@ def create_fresh_batch_database(database_path: str | Path) -> Path:
                 "INSERT INTO dashboard_metadata (singleton, database_id, schema_version) VALUES (1, ?, ?)",
                 (database_id, BATCH_SCHEMA_VERSION),
             )
+        connection.execute(f"PRAGMA user_version = {BATCH_SCHEMA_VERSION}")
         marker_payload = {
             "database_id": database_id,
             "schema_version": BATCH_SCHEMA_VERSION,
