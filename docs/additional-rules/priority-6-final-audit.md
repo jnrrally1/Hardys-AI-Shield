@@ -13,7 +13,8 @@ dashboard, and integration facade are not modified.
   does not combine event batches, normalize events, or call detectors. The
   caller remains responsible for native alert validation.
 - Duplicate handling: exact identity includes contract, rule, sorted event
-  references, and timestamp. Duplicate count is retained with the full alert.
+  references, timestamp, and canonical full payload. Distinct payloads are
+  not suppressed; duplicate count is retained with the full alert.
 - Overlap: only shared event references connect alerts; each edge must be
   within the configured time window. Transitive groups are deterministic.
 - Isolation: distinct event IDs remain separate even if account/source labels
