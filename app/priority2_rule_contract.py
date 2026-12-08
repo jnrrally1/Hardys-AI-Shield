@@ -35,6 +35,9 @@ _RULES = {
     "API-009": ("api_rate_limit_violations", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "minimum_count"}),
     "API-010": ("api_authentication_bypass_indicator", "medium", {"request_ref", "endpoint_class", "authentication_decision", "authorization_decision"}),
     "DATA-001": ("excessive_data_record_access", "medium", {"operation_ref", "record_category", "simulated_source_id", "record_count_total", "minimum_record_count"}),
+    "DATA-002": ("bulk_data_extraction_indicator", "medium", {"operation_ref", "record_category", "simulated_source_id", "record_count_total", "minimum_record_count"}),
+    "DATA-003": ("sensitive_data_access_indicator", "medium", {"operation_ref", "record_category", "sensitivity", "owner_username", "authorization_decision"}),
+    "DATA-004": ("unusual_download_activity", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -63,7 +66,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001"}
+    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001", "DATA-002", "DATA-004"}
     refs = alert["related_event_ids"]
     if not isinstance(refs, list) or not refs:
         raise Priority2ContractError("Priority 2 event references are invalid")
@@ -72,7 +75,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
     if len(refs) != len(set(refs)):
         raise Priority2ContractError("Priority 2 event references must be unique")
     if rule_id in aggregate_rules:
-        if type(alert["count"]) is not int or alert["count"] < (1 if rule_id == "DATA-001" else 2) or alert["count"] != len(refs):
+        if type(alert["count"]) is not int or alert["count"] < (1 if rule_id in {"DATA-001", "DATA-002"} else 2) or alert["count"] != len(refs):
             raise Priority2ContractError("Priority 2 aggregate count is invalid")
         if (type(alert["time_window_seconds"]) is not int
                 or not 1 <= alert["time_window_seconds"] <= 3600):
@@ -112,7 +115,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                     or (len(usernames) < alert["minimum_distinct_usernames"]
                         and len(sources) < alert["minimum_distinct_sources"])):
                 raise Priority2ContractError("Synthetic token-reference reuse metadata is invalid")
-        elif rule_id == "DATA-001":
+        elif rule_id in {"DATA-001", "DATA-002"}:
             if (type(alert["record_count_total"]) is not int
                     or not 1 <= alert["record_count_total"] <= 10_000_000
                     or type(alert["minimum_record_count"]) is not int
