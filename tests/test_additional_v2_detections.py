@@ -99,6 +99,20 @@ class PriorityOneV2DetectorTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["churned_session_count"], 3)
 
+    def test_session003_requires_creation_and_termination_inside_same_window(self):
+        events = [
+            session(46, "SIMSESSION-session46", "session_created", 0),
+            session(47, "SIMSESSION-session46", "session_terminated", 10),
+            session(48, "SIMSESSION-session48", "session_created", 700),
+            session(49, "SIMSESSION-session48", "session_terminated", 710),
+            session(146, "SIMSESSION-session49", "session_created", 720),
+            session(147, "SIMSESSION-session49", "session_terminated", 730),
+        ]
+        self.assertEqual(
+            detect_session_churn(events, minimum_sessions=2, time_window_seconds=60),
+            [],
+        )
+
     def test_priv001_reports_denial_without_claiming_escalation(self):
         denied = event(
             50, "role_change_attempted", request_ref="SIMREF-request50",
