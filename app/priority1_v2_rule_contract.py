@@ -43,7 +43,7 @@ def validate_priority1_v2_alert(alert):
     if alert["count"] != len(refs):
         raise ValueError("Alert count does not match its event references")
     timestamp = alert["detection_timestamp"]
-    if not isinstance(timestamp, str):
+    if not isinstance(timestamp, str) or not _TIMESTAMP.fullmatch(timestamp):
         raise ValueError("Detection timestamp is invalid")
     try:
         datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
