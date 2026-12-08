@@ -5,7 +5,7 @@ import re
 from types import MappingProxyType
 from typing import Any
 
-from app.log_parser import VALID_USERNAMES
+from app.log_parser import VALID_USERNAMES, VALID_SIMULATED_SOURCE_IDS
 
 CONTRACT_VERSION = "priority2-alert-v1"
 _EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
@@ -23,6 +23,9 @@ _RULES = {
     "WEB-007": ("directory_enumeration_indicator", "medium", {"request_ref", "endpoint_class", "path_class"}),
     "WEB-008": ("sensitive_endpoint_probe_indicator", "medium", {"request_ref", "endpoint_class", "path_class"}),
     "WEB-009": ("suspicious_http_method_indicator", "medium", {"request_ref", "endpoint_class", "http_method", "method_policy_version"}),
+    "WEB-010": ("malformed_request_anomaly", "medium", {"request_ref", "endpoint_class", "request_shape", "response_class"}),
+    "API-001": ("excessive_api_requests", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "minimum_count"}),
+    "API-002": ("api_endpoint_enumeration", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "distinct_endpoint_count", "endpoint_classes", "minimum_endpoints"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -51,26 +54,67 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    if type(alert["count"]) is not int or alert["count"] != 1:
-        raise Priority2ContractError("Priority 2 event count must be exactly one")
-    if type(alert["time_window_seconds"]) is not int or alert["time_window_seconds"] != 1:
-        raise Priority2ContractError("Priority 2 event indicator window must be one second")
+    aggregate_rules = {"API-001", "API-002"}
+    refs = alert["related_event_ids"]
+    if not isinstance(refs, list) or not refs:
+        raise Priority2ContractError("Priority 2 event references are invalid")
+    if any(not isinstance(ref, str) or not _EVENT_ID.fullmatch(ref) for ref in refs):
+        raise Priority2ContractError("Priority 2 event reference is invalid")
+    if len(refs) != len(set(refs)):
+        raise Priority2ContractError("Priority 2 event references must be unique")
+    if rule_id in aggregate_rules:
+        if type(alert["count"]) is not int or alert["count"] < 2 or alert["count"] != len(refs):
+            raise Priority2ContractError("Priority 2 aggregate count is invalid")
+        if (type(alert["time_window_seconds"]) is not int
+                or not 1 <= alert["time_window_seconds"] <= 3600):
+            raise Priority2ContractError("Priority 2 aggregate window is invalid")
+        if alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
+            raise Priority2ContractError("Priority 2 simulated source is invalid")
+        if rule_id == "API-001":
+            if (type(alert["minimum_count"]) is not int
+                    or not 2 <= alert["minimum_count"] <= 10_000
+                    or alert["count"] < alert["minimum_count"]):
+                raise Priority2ContractError("API request threshold metadata is invalid")
+        else:
+            endpoints = alert["endpoint_classes"]
+            allowed_endpoints = {
+                "profile_read", "enrolment_read", "results_read", "finance_read",
+                "account_update", "admin_role", "data_export", "unknown",
+            }
+            if (type(alert["minimum_endpoints"]) is not int
+                    or not 2 <= alert["minimum_endpoints"] <= 8
+                    or type(alert["distinct_endpoint_count"]) is not int
+                    or alert["distinct_endpoint_count"] < alert["minimum_endpoints"]
+                    or not isinstance(endpoints, list)
+                    or len(endpoints) != len(set(endpoints))
+                    or endpoints != sorted(endpoints)
+                    or any(not isinstance(value, str) or value not in allowed_endpoints for value in endpoints)
+                    or len(endpoints) != alert["distinct_endpoint_count"]
+                    or alert["count"] < alert["distinct_endpoint_count"]):
+                raise Priority2ContractError("API endpoint enumeration metadata is invalid")
+    else:
+        if type(alert["count"]) is not int or alert["count"] != 1:
+            raise Priority2ContractError("Priority 2 event count must be exactly one")
+        if type(alert["time_window_seconds"]) is not int or alert["time_window_seconds"] != 1:
+            raise Priority2ContractError("Priority 2 event indicator window must be one second")
+        if len(refs) != 1:
+            raise Priority2ContractError("Priority 2 event indicator must reference exactly one event")
     try:
         datetime.strptime(alert["detection_timestamp"], "%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError):
         raise Priority2ContractError("Priority 2 alert timestamp is invalid") from None
-    refs = alert["related_event_ids"]
-    if (not isinstance(refs, list) or len(refs) != 1
-            or any(not isinstance(ref, str) or not _EVENT_ID.fullmatch(ref) for ref in refs)):
-        raise Priority2ContractError("Priority 2 event reference is invalid")
     if not isinstance(alert["message"], str) or not alert["message"].strip():
         raise Priority2ContractError("Priority 2 alert message is invalid")
     if not isinstance(alert["request_ref"], str) or not _REQUEST_REF.fullmatch(alert["request_ref"]):
         raise Priority2ContractError("Priority 2 request reference is invalid")
-    if not isinstance(alert["endpoint_class"], str) or alert["endpoint_class"] not in {
-        "home", "login", "account", "enrolment", "results", "finance",
-        "admin_console", "upload", "download", "unknown",
-    }:
+    endpoint_choices = (
+        {"profile_read", "enrolment_read", "results_read", "finance_read",
+         "account_update", "admin_role", "data_export", "unknown"}
+        if rule_id in aggregate_rules else
+        {"home", "login", "account", "enrolment", "results", "finance",
+         "admin_console", "upload", "download", "unknown"}
+    )
+    if not isinstance(alert["endpoint_class"], str) or alert["endpoint_class"] not in endpoint_choices:
         raise Priority2ContractError("Priority 2 endpoint class is invalid")
     pattern_by_rule = {
         "WEB-001": "sqli", "WEB-002": "xss",
@@ -110,4 +154,16 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                 }
                 or alert["http_method"] in method_policy[alert["endpoint_class"]]):
             raise Priority2ContractError("Synthetic endpoint method policy mismatch is invalid")
+    elif rule_id == "WEB-010":
+        if alert["request_shape"] not in {"well_formed", "malformed"} or alert["response_class"] not in {
+            "success", "denied", "not_found", "client_error", "server_error",
+            "unexpected", "empty", "unexpected_shape",
+        } or not (
+            alert["request_shape"] == "malformed"
+            or alert["response_class"] in {"unexpected", "unexpected_shape"}
+        ):
+            raise Priority2ContractError("Malformed request classification is invalid")
+    elif rule_id in aggregate_rules:
+        if rule_id == "API-001" and alert["count"] < alert["minimum_count"]:
+            raise Priority2ContractError("API request count is below its threshold")
     return dict(alert)
