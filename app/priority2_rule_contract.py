@@ -32,6 +32,9 @@ _RULES = {
     "API-006": ("api_parameter_manipulation_anomaly", "medium", {"request_ref", "endpoint_class", "parameter_profile"}),
     "API-007": ("api_response_anomaly", "medium", {"request_ref", "endpoint_class", "response_class"}),
     "API-008": ("api_account_switching", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "distinct_target_count", "target_usernames", "minimum_targets"}),
+    "API-009": ("api_rate_limit_violations", "medium", {"request_ref", "endpoint_class", "simulated_source_id", "minimum_count"}),
+    "API-010": ("api_authentication_bypass_indicator", "medium", {"request_ref", "endpoint_class", "authentication_decision", "authorization_decision"}),
+    "DATA-001": ("excessive_data_record_access", "medium", {"operation_ref", "record_category", "simulated_source_id", "record_count_total", "minimum_record_count"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -60,7 +63,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008"}
+    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001"}
     refs = alert["related_event_ids"]
     if not isinstance(refs, list) or not refs:
         raise Priority2ContractError("Priority 2 event references are invalid")
@@ -79,7 +82,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS
         ):
             raise Priority2ContractError("Priority 2 simulated source is invalid")
-        if rule_id in {"API-001", "API-003"}:
+        if rule_id in {"API-001", "API-003", "API-009"}:
             if (type(alert["minimum_count"]) is not int
                     or not 2 <= alert["minimum_count"] <= 10_000
                     or alert["count"] < alert["minimum_count"]):
@@ -109,6 +112,15 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
                     or (len(usernames) < alert["minimum_distinct_usernames"]
                         and len(sources) < alert["minimum_distinct_sources"])):
                 raise Priority2ContractError("Synthetic token-reference reuse metadata is invalid")
+        elif rule_id == "DATA-001":
+            if (type(alert["record_count_total"]) is not int
+                    or not 1 <= alert["record_count_total"] <= 10_000_000
+                    or type(alert["minimum_record_count"]) is not int
+                    or not 1 <= alert["minimum_record_count"] <= 1_000_000
+                    or alert["record_count_total"] < alert["minimum_record_count"]
+                    or not isinstance(alert["record_category"], str)
+                    or alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}):
+                raise Priority2ContractError("DATA-001 aggregate metadata is invalid")
         elif rule_id == "API-008":
             targets = alert["target_usernames"]
             if (type(alert["minimum_targets"]) is not int
@@ -152,6 +164,12 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 alert timestamp is invalid") from None
     if not isinstance(alert["message"], str) or not alert["message"].strip():
         raise Priority2ContractError("Priority 2 alert message is invalid")
+    if rule_id == "DATA-001":
+        if not isinstance(alert["operation_ref"], str) or not _REQUEST_REF.fullmatch(alert["operation_ref"]):
+            raise Priority2ContractError("Priority 2 operation reference is invalid")
+        if alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}:
+            raise Priority2ContractError("Priority 2 record category is invalid")
+        return dict(alert)
     if not isinstance(alert["request_ref"], str) or not _REQUEST_REF.fullmatch(alert["request_ref"]):
         raise Priority2ContractError("Priority 2 request reference is invalid")
     endpoint_choices = (
