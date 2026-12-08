@@ -213,10 +213,12 @@ def _validate_baseline(baseline: Any) -> dict[str, frozenset[str]]:
         raise ValueError("Baseline must define every documented role")
     validated = {}
     for role, values in actions.items():
-        if not isinstance(values, list) or len(values) != len(set(values)):
-            raise ValueError("Baseline action lists must be unique lists")
+        if not isinstance(values, list):
+            raise ValueError("Baseline action lists must be lists")
         if any(not isinstance(value, str) or value not in PRIVILEGED_ACTIONS for value in values):
             raise ValueError("Baseline contains an unsupported privileged action")
+        if len(values) != len(set(values)):
+            raise ValueError("Baseline action lists must be unique")
         validated[role] = frozenset(values)
     return validated
 
