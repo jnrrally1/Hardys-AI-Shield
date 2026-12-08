@@ -159,3 +159,132 @@ def detect_multi_source_success_account_fanout(
             distinct, "medium", message,
         ))
     return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["username"]))
+
+
+def detect_login_outcome_oscillation(
+    events: Any, minimum_transitions: int = 4, time_window_seconds: int = 1800,
+) -> list[dict[str, Any]]:
+    """AUTH-007: repeated login success/failure outcome transitions.
+
+    Transitions are counted only between events with strictly increasing
+    timestamps. Same-timestamp event order is not treated as evidence of sequence.
+    """
+    _positive_int(minimum_transitions, "minimum_transitions", minimum=1, maximum=99)
+    _positive_int(time_window_seconds, "time_window_seconds")
+    validated = normalize_events(events)
+    by_user: dict[str, list[dict[str, Any]]] = {}
+    for event in validated:
+        if event["event_type"] in {"login_failed", "login_success"}:
+            by_user.setdefault(event["username"], []).append(event)
+
+    alerts = []
+    window = timedelta(seconds=time_window_seconds)
+    for username in sorted(by_user):
+        records = sorted(by_user[username], key=lambda e: (e["timestamp"], e["event_id"]))
+        best: tuple[int, datetime, list[dict[str, Any]]] | None = None
+        for endpoint_event in records:
+            endpoint = _instant(endpoint_event["timestamp"])
+            selected = [e for e in records
+                        if endpoint - window <= _instant(e["timestamp"]) <= endpoint]
+            transitions = 0
+            previous = None
+            previous_time = None
+            for current in selected:
+                current_time = _instant(current["timestamp"])
+                outcome = current["event_type"]
+                if previous is not None and current_time > previous_time and outcome != previous:
+                    transitions += 1
+                if previous_time is None or current_time > previous_time:
+                    previous = outcome
+                    previous_time = current_time
+            candidate = (transitions, endpoint, selected)
+            if (best is None or transitions > best[0]
+                    or (transitions == best[0] and endpoint < best[1])):
+                best = candidate
+        if best is None or best[0] < minimum_transitions:
+            continue
+        message = (
+            f"{username} recorded {best[0]} login outcome transitions within "
+            f"{time_window_seconds} seconds; review the sequence."
+        )
+        alerts.append(_alert(
+            "AUTH-007", "login_outcome_oscillation", {"username": username},
+            best[2], best[1], time_window_seconds, "minimum_transitions",
+            minimum_transitions, best[0], "low", message,
+        ))
+    return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["username"]))
+
+
+def detect_reset_requests_followed_by_success(
+    events: Any, minimum_requests: int = 2, time_window_seconds: int = 3600,
+) -> list[dict[str, Any]]:
+    """ACCOUNT-004: reset-request activity preceding a successful login.
+
+    A request is not evidence that a password reset completed. The finding
+    describes sequence/co-occurrence only.
+    """
+    _positive_int(minimum_requests, "minimum_requests", minimum=2, maximum=100)
+    _positive_int(time_window_seconds, "time_window_seconds")
+    validated = normalize_events(events)
+    by_user: dict[str, list[dict[str, Any]]] = {}
+    for event in validated:
+        if event["event_type"] in {"password_reset_requested", "login_success"}:
+            by_user.setdefault(event["username"], []).append(event)
+
+    alerts = []
+    window = timedelta(seconds=time_window_seconds)
+    for username in sorted(by_user):
+        requests = [e for e in by_user[username]
+                    if e["event_type"] == "password_reset_requested"]
+        successes = [e for e in by_user[username] if e["event_type"] == "login_success"]
+        for success in sorted(successes, key=lambda e: (e["timestamp"], e["event_id"])):
+            endpoint = _instant(success["timestamp"])
+            start = endpoint - window
+            prior = [e for e in requests if start <= _instant(e["timestamp"]) < endpoint]
+            if len(prior) < minimum_requests:
+                continue
+            message = (
+                f"{username} recorded a successful login after {len(prior)} password-reset "
+                f"requests within {time_window_seconds} seconds; request completion is unknown."
+            )
+            alerts.append(_alert(
+                "ACCOUNT-004", "reset_requests_followed_by_success",
+                {"username": username}, prior + [success], endpoint,
+                time_window_seconds, "minimum_reset_requests", minimum_requests,
+                len(prior), "low", message,
+            ))
+    return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["username"], a["related_event_ids"][-1]))
+
+
+def detect_multi_account_lockout_cluster(
+    events: Any, minimum_accounts: int = 3, time_window_seconds: int = 600,
+) -> list[dict[str, Any]]:
+    """ACCOUNT-005: multiple distinct accounts recorded locked from one source."""
+    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=100)
+    _positive_int(time_window_seconds, "time_window_seconds")
+    validated = normalize_events(events)
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for event in validated:
+        if event["event_type"] == "account_locked":
+            by_source.setdefault(event["simulated_source_id"], []).append(event)
+
+    alerts = []
+    for source in sorted(by_source):
+        best = _best_distinct_window(by_source[source], time_window_seconds,
+                                     "username", minimum_accounts)
+        if best is None:
+            continue
+        endpoint, contributors, distinct = best
+        if distinct < minimum_accounts:
+            continue
+        message = (
+            f"{distinct} distinct fictional accounts were recorded as locked from one "
+            f"simulated source within {time_window_seconds} seconds; review the cluster."
+        )
+        alerts.append(_alert(
+            "ACCOUNT-005", "multi_account_lockout_cluster",
+            {"simulated_source_id": source}, contributors, endpoint,
+            time_window_seconds, "minimum_distinct_accounts", minimum_accounts,
+            distinct, "medium", message,
+        ))
+    return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["simulated_source_id"]))
