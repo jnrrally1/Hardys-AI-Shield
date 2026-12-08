@@ -121,6 +121,48 @@ BATCH_TRIGGER_DEFINITIONS = {
                 (SELECT count(*) FROM detection_batch_alerts WHERE batch_id = OLD.batch_id)
                 THEN RAISE(ABORT, 'batch alert count mismatch') END;
         END""",
+    "batch_events_protect_finalized_source_update": """CREATE TRIGGER batch_events_protect_finalized_source_update
+        BEFORE UPDATE ON security_events
+        WHEN EXISTS (SELECT 1 FROM detection_batch_events AS dbe
+            JOIN detection_batches AS db ON db.batch_id = dbe.batch_id
+            WHERE dbe.event_id = OLD.event_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch source events are immutable'); END""",
+    "batch_events_protect_finalized_source_delete": """CREATE TRIGGER batch_events_protect_finalized_source_delete
+        BEFORE DELETE ON security_events
+        WHEN EXISTS (SELECT 1 FROM detection_batch_events AS dbe
+            JOIN detection_batches AS db ON db.batch_id = dbe.batch_id
+            WHERE dbe.event_id = OLD.event_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch source events are immutable'); END""",
+    "batch_alerts_protect_finalized_source_update": """CREATE TRIGGER batch_alerts_protect_finalized_source_update
+        BEFORE UPDATE ON alerts
+        WHEN EXISTS (SELECT 1 FROM detection_batch_alerts AS dba
+            JOIN detection_batches AS db ON db.batch_id = dba.batch_id
+            WHERE dba.alert_id = OLD.alert_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch source alerts are immutable'); END""",
+    "batch_alerts_protect_finalized_source_delete": """CREATE TRIGGER batch_alerts_protect_finalized_source_delete
+        BEFORE DELETE ON alerts
+        WHEN EXISTS (SELECT 1 FROM detection_batch_alerts AS dba
+            JOIN detection_batches AS db ON db.batch_id = dba.batch_id
+            WHERE dba.alert_id = OLD.alert_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch source alerts are immutable'); END""",
+    "batch_alerts_protect_finalized_link_insert": """CREATE TRIGGER batch_alerts_protect_finalized_link_insert
+        BEFORE INSERT ON alert_events
+        WHEN EXISTS (SELECT 1 FROM detection_batch_alerts AS dba
+            JOIN detection_batches AS db ON db.batch_id = dba.batch_id
+            WHERE dba.alert_id = NEW.alert_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch alert links are immutable'); END""",
+    "batch_alerts_protect_finalized_link_delete": """CREATE TRIGGER batch_alerts_protect_finalized_link_delete
+        BEFORE DELETE ON alert_events
+        WHEN EXISTS (SELECT 1 FROM detection_batch_alerts AS dba
+            JOIN detection_batches AS db ON db.batch_id = dba.batch_id
+            WHERE dba.alert_id = OLD.alert_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch alert links are immutable'); END""",
+    "batch_alerts_protect_finalized_link_update": """CREATE TRIGGER batch_alerts_protect_finalized_link_update
+        BEFORE UPDATE ON alert_events
+        WHEN EXISTS (SELECT 1 FROM detection_batch_alerts AS dba
+            JOIN detection_batches AS db ON db.batch_id = dba.batch_id
+            WHERE dba.alert_id = OLD.alert_id AND db.state = 'finalized')
+        BEGIN SELECT RAISE(ABORT, 'finalized batch alert links are immutable'); END""",
 }
 
 
@@ -471,8 +513,14 @@ def get_detection_batch(database_path: str | Path, batch_id: str) -> dict[str, A
         ).fetchone()
         if batch is None:
             raise BatchNotFound("The requested detection batch was not found")
-        if batch["state"] != "finalized" or batch["simulated_only"] != 1:
-            raise BatchIntegrityError("The requested detection batch is not finalized simulated data")
+        if (
+            batch["state"] != "finalized"
+            or batch["simulated_only"] != 1
+            or batch["batch_contract_version"] != BATCH_CONTRACT_VERSION
+            or batch["canonicalization_version"] != CANONICALIZATION_VERSION
+            or batch["event_digest_algorithm"] != DIGEST_ALGORITHM
+        ):
+            raise BatchIntegrityError("The requested detection batch is unsupported or not finalized simulated data")
         event_rows = connection.execute(
             """SELECT se.event_id, se.username, se.event_type, se.simulated_source_id,
                       se.timestamp, se.simulated, dbe.ordinal
@@ -485,6 +533,8 @@ def get_detection_batch(database_path: str | Path, batch_id: str) -> dict[str, A
             raise BatchIntegrityError("A persisted batch event is missing")
         if [row["ordinal"] for row in event_rows] != list(range(len(event_rows))):
             raise BatchIntegrityError("Persisted event membership ordering is incomplete")
+        if any(row["simulated"] != 1 for row in event_rows):
+            raise BatchIntegrityError("A batch contains a non-simulated event")
         events = [{field: (row[field] == 1 if field == "simulated" else row[field]) for field in EVENT_FIELDS} for row in event_rows]
         alert_rows = connection.execute(
             """SELECT a.alert_id, a.username, a.rule_id, a.severity, a.description,

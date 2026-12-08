@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from app.detection_batches import (
+    BATCH_TRIGGER_DEFINITIONS,
     BatchConflict,
     BatchIntegrityError,
     BatchNotFound,
@@ -131,15 +132,49 @@ class PersistentBatchTests(unittest.TestCase):
         with self.assertRaises(BatchNotFound):
             get_detection_batch(self.path, BATCH_ID)
 
+    def test_finalized_source_events_alerts_and_links_are_immutable(self):
+        events = make_events()
+        alert = make_alert(events)
+        persist_detection_batch(self.path, BATCH_ID, events, [alert])
+        con = sqlite3.connect(self.path)
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "UPDATE security_events SET username='fictional_user_02' WHERE event_id=?",
+                    (events[0]["event_id"],),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "DELETE FROM alerts WHERE alert_id=?",
+                    (alert["alert_id"],),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "DELETE FROM alert_events WHERE alert_id=? AND event_id=?",
+                    (alert["alert_id"], events[0]["event_id"]),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                con.execute(
+                    "INSERT INTO alert_events(alert_id,event_id) VALUES(?,?)",
+                    (alert["alert_id"], "SIM-" + "f" * 32 + "-0000"),
+                )
+        finally:
+            con.close()
+
     def test_changed_persisted_event_is_detected_by_digest(self):
         events = make_events()
         persist_detection_batch(self.path, BATCH_ID, events, [make_alert(events)])
         con = sqlite3.connect(self.path)
         try:
+            # Simulate a privileged file/database editor bypassing ordinary
+            # application protections, then restore the exact trigger definition.
+            trigger = BATCH_TRIGGER_DEFINITIONS["batch_events_protect_finalized_source_update"]
+            con.execute("DROP TRIGGER batch_events_protect_finalized_source_update")
             con.execute(
                 "UPDATE security_events SET timestamp='2026-01-15T09:00:04Z' WHERE event_id=?",
                 (events[0]["event_id"],),
             )
+            con.execute(trigger)
             con.commit()
         finally:
             con.close()
