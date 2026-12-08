@@ -38,6 +38,9 @@ _RULES = {
     "DATA-002": ("bulk_data_extraction_indicator", "medium", {"operation_ref", "record_category", "simulated_source_id", "record_count_total", "minimum_record_count"}),
     "DATA-003": ("sensitive_data_access_indicator", "medium", {"operation_ref", "record_category", "sensitivity", "owner_username", "authorization_decision"}),
     "DATA-004": ("unusual_download_activity", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
+    "DATA-005": ("repeated_export_activity", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
+    "DATA-006": ("unauthorized_data_modification_attempt", "medium", {"operation_ref", "record_category", "owner_username", "authorization_decision"}),
+    "DATA-007": ("data_deletion_anomaly", "medium", {"operation_ref", "record_category", "simulated_source_id", "minimum_count"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -66,7 +69,7 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 severity is invalid")
     if not isinstance(alert["username"], str) or alert["username"] not in VALID_USERNAMES:
         raise Priority2ContractError("Priority 2 account is invalid")
-    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001", "DATA-002", "DATA-004"}
+    aggregate_rules = {"API-001", "API-002", "API-003", "API-004", "API-008", "API-009", "DATA-001", "DATA-002", "DATA-004", "DATA-005", "DATA-007"}
     refs = alert["related_event_ids"]
     if not isinstance(refs, list) or not refs:
         raise Priority2ContractError("Priority 2 event references are invalid")
@@ -85,11 +88,11 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
             or alert["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS
         ):
             raise Priority2ContractError("Priority 2 simulated source is invalid")
-        if rule_id in {"API-001", "API-003", "API-009"}:
+        if rule_id in {"API-001", "API-003", "API-009", "DATA-005", "DATA-007"}:
             if (type(alert["minimum_count"]) is not int
                     or not 2 <= alert["minimum_count"] <= 10_000
                     or alert["count"] < alert["minimum_count"]):
-                raise Priority2ContractError("API request threshold metadata is invalid")
+                raise Priority2ContractError("Aggregate threshold metadata is invalid")
         elif rule_id == "API-004":
             usernames = alert["usernames"]
             sources = alert["simulated_source_ids"]
@@ -263,6 +266,11 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if (not isinstance(alert["response_class"], str)
                 or alert["response_class"] not in {"server_error", "unexpected", "unexpected_shape"}):
             raise Priority2ContractError("API response anomaly metadata is invalid")
+    elif rule_id == "DATA-006":
+        if (alert["authorization_decision"] != "denied"
+                or not isinstance(alert["owner_username"], str)
+                or alert["owner_username"] not in VALID_USERNAMES):
+            raise Priority2ContractError("Denied data-modification metadata is invalid")
     elif rule_id == "API-010":
         if (alert["authentication_decision"] not in {"missing", "invalid"}
                 or alert["authorization_decision"] != "allowed"):
