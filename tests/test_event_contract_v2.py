@@ -107,6 +107,18 @@ class EventContractV2Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_v2_events([created, expired, terminated])
 
+    def test_rejects_no_op_role_change_attempt_and_completion(self):
+        attempted = event(64, "role_change_attempted", request_ref="SIMREF-noop001",
+                          actor_username="fictional_user_02", target_username="fictional_user_01",
+                          role_before="student", role_requested="student",
+                          authorization_decision="denied")
+        changed = event(65, "role_changed", change_ref="SIMREF-noop002",
+                        actor_username="fictional_user_02", target_username="fictional_user_01",
+                        role_before="student", role_after="student")
+        for sample in (attempted, changed):
+            with self.subTest(sample=sample), self.assertRaises(ValueError):
+                normalize_v2_event(sample)
+
     def test_rejects_duplicate_request_and_completed_change_references(self):
         first = event(60, "role_change_attempted", request_ref="SIMREF-request60",
                       actor_username="fictional_user_02", target_username="fictional_user_01",
