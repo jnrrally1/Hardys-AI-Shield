@@ -375,7 +375,7 @@ def _validate_envelope(envelope: Any) -> None:
         "detector_version": DETECTOR_VERSION,
     }:
         raise EvidenceStoreIntegrityError("Evidence v2 contract version is unsupported")
-    if not isinstance(envelope["evidence_records"], list) or not 1 <= len(envelope["evidence_records"]) <= MAX_RECORDS:
+    if not isinstance(envelope["evidence_records"], list) or not 0 <= len(envelope["evidence_records"]) <= MAX_RECORDS:
         raise EvidenceStoreIntegrityError("Evidence record count is outside supported limits")
     if not isinstance(envelope["event_snapshot"], dict) or set(envelope["event_snapshot"]) != {"event_count", "events"}:
         raise EvidenceStoreIntegrityError("Evidence event snapshot is malformed")
@@ -453,7 +453,7 @@ def persist_detection_evidence_set(database_path: str | Path, batch_database_pat
     canonical_id = _canonical_batch_id(batch_id)
     batch = get_detection_batch(batch_database_path, canonical_id)
     events = normalize_events(batch["events"])
-    if not isinstance(evidence_records, (list, tuple)) or not 1 <= len(evidence_records) <= MAX_RECORDS:
+    if not isinstance(evidence_records, (list, tuple)) or not 0 <= len(evidence_records) <= MAX_RECORDS:
         raise EvidenceStoreError("A bounded complete evidence-record list is required")
     if len(events) > MAX_EVENTS:
         raise EvidenceStoreError("Batch event count exceeds the evidence-store limit")
