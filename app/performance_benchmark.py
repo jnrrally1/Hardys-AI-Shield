@@ -113,14 +113,24 @@ def _measure(
     warmups: int,
     repetitions: int,
     cutoff_seconds: float,
+    *,
+    prepare: Callable[[], tuple[Callable[[], Any], Callable[[], None]]] | None = None,
 ) -> dict[str, Any]:
     samples: list[int] = []
     correctness = True
     cutoff_hit = False
     for index in range(warmups + repetitions):
-        started = time.perf_counter_ns()
-        result = operation()
-        elapsed = time.perf_counter_ns() - started
+        timed_operation = operation
+        cleanup = None
+        if prepare is not None:
+            timed_operation, cleanup = prepare()
+        try:
+            started = time.perf_counter_ns()
+            result = timed_operation()
+            elapsed = time.perf_counter_ns() - started
+        finally:
+            if cleanup is not None:
+                cleanup()
         if result is False:
             correctness = False
             raise RuntimeError(f"Correctness assertion failed for {operation_id}")
@@ -171,17 +181,18 @@ def _seed_v4_evidence(events, records, configuration, baselines, root):
 
 
 def _benchmark_persistence_v3(events, alerts, event_count, warmups, repetitions, cutoff):
-    def operation():
-        with tempfile.TemporaryDirectory(prefix="ugshield-bench-v3-") as folder:
-            root = Path(folder)
-            path = _fresh_v3_database(root, "target-v3")
+    def prepare():
+        folder = tempfile.TemporaryDirectory(prefix="ugshield-bench-v3-")
+        path = _fresh_v3_database(Path(folder.name), "target-v3")
+        def operation():
             result = persist_detection_batch(
                 path, str(uuid.uuid4()), events, alerts,
                 created_at="2026-03-01T09:00:00Z",
             )
             return result.get("event_count") == event_count
-    return _measure("schema_v3_batch_persistence", operation, event_count,
-                    warmups, repetitions, cutoff)
+        return operation, folder.cleanup
+    return _measure("schema_v3_batch_persistence", lambda: True, event_count,
+                    warmups, repetitions, cutoff, prepare=prepare)
 
 
 def _benchmark_persistence_v4(events, records, configuration, baselines,
@@ -194,16 +205,18 @@ def _benchmark_persistence_v4(events, records, configuration, baselines,
         )
         # The source DB is retained for the duration of this operation's samples.
         source_path_holder["path"] = str(source_path)
-        def operation():
-            with tempfile.TemporaryDirectory(prefix="ugshield-bench-v4-target-") as target_folder:
-                target = _fresh_v4_database(Path(target_folder), "target-v4")
+        def prepare():
+            target_folder = tempfile.TemporaryDirectory(prefix="ugshield-bench-v4-target-")
+            target = _fresh_v4_database(Path(target_folder.name), "target-v4")
+            def operation():
                 result = persist_detection_evidence_set(
                     target, source_path_holder["path"], batch_id, records,
                     configuration, baselines,
                 )
                 return bool(result.get("evidence_set_id"))
-        return _measure("schema_v4_evidence_persistence", operation, event_count,
-                        warmups, repetitions, cutoff)
+            return operation, target_folder.cleanup
+        return _measure("schema_v4_evidence_persistence", lambda: True, event_count,
+                        warmups, repetitions, cutoff, prepare=prepare)
 
 
 def _benchmark_verification(events, records, configuration, baselines,
@@ -257,12 +270,12 @@ def benchmark_workload(
     for rule_id in RULE_IDS:
         operations.append(_measure(
             f"detector_{rule_id.lower().replace('-', '_')}",
-            lambda rule_id=rule_id: _run_rule(rule_id, events) is not None,
+            lambda rule_id=rule_id: _run_rule(rule_id, events) == detector_results[rule_id],
             event_count, warmups, repetitions, float(cutoff_seconds),
         ))
     operations.append(_measure(
         "aggregate_six_rule_detection",
-        lambda: len(_all_alerts(_run_all(events))) == len(alerts),
+        lambda: _run_all(events) == detector_results,
         event_count, warmups, repetitions, float(cutoff_seconds),
     ))
     operations.append(_measure(
