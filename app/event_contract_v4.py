@@ -98,23 +98,18 @@ def normalize_v4_event(event: Any) -> dict[str, Any]:
 
     if kind in {"service_heartbeat_observed"}:
         _choice(event, "health_state", HEALTH_STATES)
-            raise ValueError("Health state is unsupported")
     elif kind == "service_health_observed":
         _choice(event, "health_state", HEALTH_STATES)
         _choice(event, "failure_code", FAILURE_CODES)
-            raise ValueError("Service health classification is unsupported")
     elif kind == "resource_pressure_observed":
         _choice(event, "resource_kind", RESOURCE_KINDS)
-            raise ValueError("Resource kind is unsupported")
         if type(event["utilization_percent"]) not in (int, float) or not 0 <= event["utilization_percent"] <= 100:
             raise ValueError("Utilization percentage is invalid")
     elif kind == "service_restart_observed":
         _choice(event, "restart_reason", RESTART_REASONS)
-            raise ValueError("Restart reason is unsupported")
     elif kind == "dependency_health_observed":
         _choice(event, "service_state", SERVICE_STATES)
         _choice(event, "dependency_state", SERVICE_STATES)
-            raise ValueError("Dependency health state is unsupported")
     elif kind == "service_latency_observed":
         if type(event["latency_ms"]) is not int or not 0 <= event["latency_ms"] <= 600_000:
             raise ValueError("Latency measurement is invalid")
@@ -131,7 +126,6 @@ def normalize_v4_event(event: Any) -> dict[str, Any]:
             raise ValueError("Capacity utilization is invalid")
     elif kind == "service_availability_observed":
         _choice(event, "availability_state", frozenset({"available", "unavailable", "degraded"}))
-            raise ValueError("Availability state is unsupported")
     elif kind == "artifact_digest_observed":
         if not all(isinstance(event[k], str) and _SHA256.fullmatch(event[k])
                    for k in ("observed_sha256", "expected_sha256")):
@@ -139,7 +133,6 @@ def normalize_v4_event(event: Any) -> dict[str, Any]:
     elif kind == "configuration_profile_observed":
         _choice(event, "observed_profile", PROFILE_CODES)
         _choice(event, "expected_profile", PROFILE_CODES)
-            raise ValueError("Configuration profile is unsupported")
     elif kind == "audit_sequence_observed":
         if type(event["sequence_number"]) is not int or not 1 <= event["sequence_number"] <= 1_000_000_000:
             raise ValueError("Audit sequence number is invalid")
@@ -149,7 +142,6 @@ def normalize_v4_event(event: Any) -> dict[str, Any]:
             raise ValueError("Evidence digest format is invalid")
     elif kind == "policy_revision_observed":
         _choice(event, "observed_revision", REVISION_CODES)
-            raise ValueError("Policy revision is unsupported")
         values = event["permitted_revisions"]
         if (not isinstance(values, list) or not values
                 or any(not isinstance(v, str) or v not in REVISION_CODES for v in values)
@@ -160,7 +152,6 @@ def normalize_v4_event(event: Any) -> dict[str, Any]:
             raise ValueError("Observation grace period is invalid")
     elif kind == "telemetry_source_state_observed":
         _choice(event, "source_state", frozenset({"healthy", "degraded", "reset", "disconnected"}))
-            raise ValueError("Telemetry source state is unsupported")
     elif kind == "monitoring_alert_observed":
         pass
     return dict(event)
