@@ -34,6 +34,7 @@ class PerformanceAcceptanceTests(unittest.TestCase):
         result=evaluate_stage75_acceptance(detector,evidence,analysis)
         self.assertTrue(result["accepted"])
         self.assertEqual(result["status"],"accepted")
+
     def test_missing_record_blocks_acceptance(self):
         detector=make_report("detector-only",DETECTOR_OPERATIONS,True)
         evidence=make_report("evidence-pipeline",EVIDENCE_OPERATIONS)
@@ -41,6 +42,7 @@ class PerformanceAcceptanceTests(unittest.TestCase):
         result=evaluate_stage75_acceptance(detector,evidence)
         self.assertFalse(result["accepted"])
         self.assertTrue(any("missing required record" in x for x in result["findings"]))
+
     def test_skip_requires_prior_cutoff(self):
         detector=make_report("detector-only",DETECTOR_OPERATIONS,True)
         evidence=make_report("evidence-pipeline",EVIDENCE_OPERATIONS)
@@ -52,6 +54,29 @@ class PerformanceAcceptanceTests(unittest.TestCase):
         result=evaluate_stage75_acceptance(detector,evidence)
         self.assertFalse(result["accepted"])
         self.assertTrue(any("lacks earlier cutoff" in x for x in result["findings"]))
+
+    def test_multiple_larger_sizes_may_be_skipped_after_one_cutoff(self):
+        detector=make_report("detector-only",DETECTOR_OPERATIONS,True)
+        evidence=make_report("evidence-pipeline",EVIDENCE_OPERATIONS)
+        target_operation=EVIDENCE_OPERATIONS[0]
+        matching=[x for x in evidence["records"] if x["workload_kind"]==WORKLOAD_KINDS[0]
+                  and x["operation"]==target_operation]
+        first=matching[0]
+        first.update({"status":"cutoff_exceeded","requested_repetitions":7,
+            "completed_repetitions":1,"raw_samples_ns":[31_000_000_000],
+            "median_ns":31_000_000_000,"minimum_ns":31_000_000_000,
+            "maximum_ns":31_000_000_000,"p95_ns":31_000_000_000,
+            "cutoff_seconds":30.0})
+        for item in matching[1:]:
+            item.clear()
+            item.update({"workload_kind":WORKLOAD_KINDS[0],
+                "event_count":item.get("event_count",0),"operation":target_operation,
+                "status":"not_measured_cutoff","correctness":"not_run"})
+        # Restore the size keys explicitly after clearing each original record.
+        for item,size in zip(matching[1:],EXPECTED_SIZES[1:]):
+            item["event_count"]=size
+        result=evaluate_stage75_acceptance(detector,evidence)
+        self.assertTrue(result["accepted"],result["findings"])
 
 if __name__=="__main__":
     unittest.main()
