@@ -107,6 +107,24 @@ class EventContractV2Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_v2_events([created, expired, terminated])
 
+    def test_rejects_duplicate_request_and_completed_change_references(self):
+        first = event(60, "role_change_attempted", request_ref="SIMREF-request60",
+                      actor_username="fictional_user_02", target_username="fictional_user_01",
+                      role_before="student", role_requested="staff", authorization_decision="denied")
+        duplicate = event(61, "role_change_attempted", request_ref="SIMREF-request60",
+                          actor_username="fictional_user_02", target_username="fictional_user_01",
+                          role_before="student", role_requested="staff", authorization_decision="denied")
+        with self.assertRaises(ValueError):
+            normalize_v2_events([first, duplicate])
+        changed1 = event(62, "role_changed", change_ref="SIMREF-change62",
+                         actor_username="fictional_user_02", target_username="fictional_user_01",
+                         role_before="student", role_after="staff")
+        changed2 = event(63, "role_changed", change_ref="SIMREF-change62",
+                         actor_username="fictional_user_02", target_username="fictional_user_01",
+                         role_before="student", role_after="staff")
+        with self.assertRaises(ValueError):
+            normalize_v2_events([changed1, changed2])
+
     def test_session_events_must_follow_creation_strictly(self):
         created = event(40, "session_created", session_ref="SIMSESSION-abcdefgh")
         activity = event(41, "session_activity", session_ref="SIMSESSION-abcdefgh")
