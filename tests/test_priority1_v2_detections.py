@@ -64,11 +64,11 @@ class Priority1V2DetectionTests(unittest.TestCase):
         self.assertEqual(detect_session_churn(events[:4]), [])
 
     def test_priv001_only_explicit_denials_trigger(self):
-        denied = common(40, "role_change_attempted", actor_role="staff",
+        denied = common(40, "role_change_attempted",
                         target_username="fictional_user_01", actor_username="fictional_user_02",
                         role_before="student", role_requested="administrator",
                         authorization_decision="denied")
-        allowed = common(41, "role_change_attempted", 1, actor_role="staff",
+        allowed = common(41, "role_change_attempted", 1,
                          target_username="fictional_user_01", actor_username="fictional_user_02",
                          role_before="student", role_requested="administrator",
                          authorization_decision="allowed")
