@@ -60,7 +60,7 @@
 ## 3. Required event-contract design
 
 Priority 3 needs a new versioned envelope with strict event-specific schemas. Candidate event families:
-- `service_heartbeat_observed`, `service_health_observed`, `resource_pressure_observed`, `service_restart_observed`, `dependency_health_observed`
+- `service_heartbeat_expected`, `service_heartbeat_observed`, `service_health_observed`, `resource_pressure_observed`, `service_restart_observed`, `dependency_health_observed`
 - `service_latency_observed`, `request_outcome_observed`, `queue_depth_observed`, `capacity_observed`, `service_availability_observed`
 - `artifact_digest_observed`, `configuration_profile_observed`, `audit_sequence_observed`, `evidence_digest_link_observed`, `policy_revision_observed`
 - `telemetry_observation_expected`, `telemetry_clock_observed`, `telemetry_ingestion_observed`, `telemetry_source_state_observed`, `monitoring_alert_observed`
