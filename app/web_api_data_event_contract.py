@@ -36,6 +36,7 @@ CLIENTS = frozenset(f"SIMCLIENT-{n:02d}" for n in range(1, 6))
 ROUTES = frozenset({
     "route_login", "route_profile", "route_results",
     "route_registration", "route_records", "route_export", "route_admin",
+    "route_dashboard", "route_course", "route_notifications", "route_search", "route_documents",
 })
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 INDICATORS = frozenset({
