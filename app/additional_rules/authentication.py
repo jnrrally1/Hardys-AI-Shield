@@ -288,3 +288,37 @@ def detect_multi_account_lockout_cluster(
             distinct, "medium", message,
         ))
     return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["simulated_source_id"]))
+
+
+def detect_multi_account_reset_request_fanout(
+    events: Any, minimum_accounts: int = 3, time_window_seconds: int = 3600,
+) -> list[dict[str, Any]]:
+    """ACCOUNT-006: reset requests for multiple accounts from one source."""
+    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=100)
+    _positive_int(time_window_seconds, "time_window_seconds")
+    validated = normalize_events(events)
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for event in validated:
+        if event["event_type"] == "password_reset_requested":
+            by_source.setdefault(event["simulated_source_id"], []).append(event)
+
+    alerts = []
+    for source in sorted(by_source):
+        best = _best_distinct_window(by_source[source], time_window_seconds,
+                                     "username", minimum_accounts)
+        if best is None:
+            continue
+        endpoint, contributors, distinct = best
+        if distinct < minimum_accounts:
+            continue
+        message = (
+            f"{distinct} distinct fictional accounts recorded password-reset requests "
+            f"from one simulated source within {time_window_seconds} seconds; review the pattern."
+        )
+        alerts.append(_alert(
+            "ACCOUNT-006", "multi_account_reset_request_fanout",
+            {"simulated_source_id": source}, contributors, endpoint,
+            time_window_seconds, "minimum_distinct_accounts", minimum_accounts,
+            distinct, "low", message,
+        ))
+    return sorted(alerts, key=lambda a: (a["detection_timestamp"], a["simulated_source_id"]))
