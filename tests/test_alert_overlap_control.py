@@ -65,6 +65,14 @@ class AlertOverlapControlTests(unittest.TestCase):
         self.assertEqual(aggregate_overlapping_alerts(cases),
                          aggregate_overlapping_alerts(list(reversed(cases))))
 
+    def test_same_identity_with_different_payload_is_not_suppressed(self):
+        first = envelope("WEB-001", ["SIM-EVENT-0017"], 1)
+        second = envelope("WEB-001", ["SIM-EVENT-0017"], 1)
+        second["alert"]["message"] = "different synthetic finding detail"
+        result = aggregate_overlapping_alerts([first, second])
+        self.assertEqual(result["unique_alert_count"], 2)
+        self.assertEqual(result["incidents"][0]["alert_count"], 2)
+
     def test_same_rule_and_event_but_different_timestamp_is_not_exact_duplicate(self):
         result = aggregate_overlapping_alerts([
             envelope("WEB-001", ["SIM-EVENT-0011"], 1),
