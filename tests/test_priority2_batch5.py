@@ -92,7 +92,7 @@ def all_alerts(events):
 class Priority2BatchFiveTests(unittest.TestCase):
     def test_api003_requires_repeated_denied_authorization_decisions(self):
         events = [
-            api(1, seconds, authorization_decision="denied")
+            api(1 + i, seconds, authorization_decision="denied")
             for i, seconds in enumerate((0, 75, 150, 225, 300))
         ]
         alerts = detect_api_authorization_denial_burst(events)
