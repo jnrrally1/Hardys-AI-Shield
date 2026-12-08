@@ -31,6 +31,9 @@ _MESSAGES = {
     "DATA-002": "A fictional account retrieved a large aggregate volume of synthetic records across data categories within the configured window.",
     "DATA-003": "A fictional account accessed a synthetic sensitive or restricted data category; this is a review indicator, not proof of misuse.",
     "DATA-004": "A fictional account performed repeated synthetic download operations within the configured window.",
+    "DATA-005": "A fictional account performed repeated allowed synthetic export operations within the configured window.",
+    "DATA-006": "A synthetic data modification was explicitly denied by the recorded authorization decision; this indicates an attempted unauthorized change, not a successful modification.",
+    "DATA-007": "A fictional account performed repeated allowed synthetic delete operations within the configured window.",
 }
 
 
@@ -776,5 +779,103 @@ def detect_unusual_download_activity(
             "operation_ref": representative["operation_ref"],
             "record_category": category, "simulated_source_id": source,
             "minimum_count": minimum_downloads,
+        })
+    return alerts
+
+
+def detect_repeated_export_activity(
+    events: Any, minimum_exports: int = 3, time_window_seconds: int = 600,
+) -> list[dict[str, Any]]:
+    """DATA-005: repeated allowed synthetic exports per fictional account/source."""
+    if type(minimum_exports) is not int or not 2 <= minimum_exports <= 10_000:
+        raise ValueError("minimum_exports must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if event["event_type"] == "data_export_observed" and event["authorization_decision"] == "allowed":
+            grouped.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    alerts = []
+    for (username, source), members in sorted(grouped.items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_exports:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "DATA-005", "rule": RULES["DATA-005"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["DATA-005"]["severity"], "message": _MESSAGES["DATA-005"],
+            "operation_ref": representative["operation_ref"],
+            "record_category": representative["record_category"],
+            "simulated_source_id": source, "minimum_count": minimum_exports,
+        })
+    return alerts
+
+
+def detect_unauthorized_data_modification_attempts(events: Any) -> list[dict[str, Any]]:
+    """DATA-006: flag denied synthetic update attempts, not successful modifications."""
+    batch = normalize_v3_events(events)
+    alerts = []
+    for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "update"
+                and event["authorization_decision"] == "denied"):
+            alerts.append({
+                "rule_id": "DATA-006", "rule": RULES["DATA-006"]["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": RULES["DATA-006"]["severity"], "message": _MESSAGES["DATA-006"],
+                "operation_ref": event["operation_ref"],
+                "record_category": event["record_category"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+            })
+    return alerts
+
+
+def detect_data_deletion_anomalies(
+    events: Any, minimum_deletions: int = 5, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """DATA-007: repeated allowed synthetic deletes per account/source/category."""
+    if type(minimum_deletions) is not int or not 2 <= minimum_deletions <= 10_000:
+        raise ValueError("minimum_deletions must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "delete"
+                and event["authorization_decision"] == "allowed"):
+            grouped.setdefault(
+                (event["username"], event["simulated_source_id"], event["record_category"]), []
+            ).append(event)
+    alerts = []
+    for (username, source, category), members in sorted(grouped.items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_deletions:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "DATA-007", "rule": RULES["DATA-007"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["DATA-007"]["severity"], "message": _MESSAGES["DATA-007"],
+            "operation_ref": representative["operation_ref"],
+            "record_category": category, "simulated_source_id": source,
+            "minimum_count": minimum_deletions,
         })
     return alerts
