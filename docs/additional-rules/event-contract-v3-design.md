@@ -1,6 +1,6 @@
 # Priority 2 — Event contract v3 design baseline
 
-**Status:** Design proposal; parser and detectors are not yet implemented  
+**Status:** Implemented baseline; WEB-001–WEB-006 are implemented, with later batches pending  
 **Branch:** `additional-rules/priority-2-application-security`  
 **Compatibility:** Existing v1 and v2 parsers, dispatch, storage, and evidence contracts remain unchanged  
 **Data:** Fictional synthetic events only
