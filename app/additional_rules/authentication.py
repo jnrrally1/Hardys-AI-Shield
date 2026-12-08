@@ -98,7 +98,7 @@ def detect_multi_account_success_source_fanout(
     events: Any, minimum_accounts: int = 3, time_window_seconds: int = 300,
 ) -> list[dict[str, Any]]:
     """AUTH-005: successful logins to multiple accounts from one source."""
-    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=100)
+    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=5)
     _positive_int(time_window_seconds, "time_window_seconds")
     validated = normalize_events(events)
     by_source: dict[str, list[dict[str, Any]]] = {}
@@ -131,7 +131,7 @@ def detect_multi_source_success_account_fanout(
     events: Any, minimum_sources: int = 3, time_window_seconds: int = 600,
 ) -> list[dict[str, Any]]:
     """AUTH-006: successful logins to one account from multiple sources."""
-    _positive_int(minimum_sources, "minimum_sources", minimum=2, maximum=100)
+    _positive_int(minimum_sources, "minimum_sources", minimum=2, maximum=3)
     _positive_int(time_window_seconds, "time_window_seconds")
     validated = normalize_events(events)
     by_user: dict[str, list[dict[str, Any]]] = {}
@@ -265,7 +265,7 @@ def detect_multi_account_lockout_cluster(
     events: Any, minimum_accounts: int = 3, time_window_seconds: int = 600,
 ) -> list[dict[str, Any]]:
     """ACCOUNT-005: multiple distinct accounts recorded locked from one source."""
-    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=100)
+    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=5)
     _positive_int(time_window_seconds, "time_window_seconds")
     validated = normalize_events(events)
     by_source: dict[str, list[dict[str, Any]]] = {}
@@ -299,7 +299,7 @@ def detect_multi_account_reset_request_fanout(
     events: Any, minimum_accounts: int = 3, time_window_seconds: int = 3600,
 ) -> list[dict[str, Any]]:
     """ACCOUNT-006: reset requests for multiple accounts from one source."""
-    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=100)
+    _positive_int(minimum_accounts, "minimum_accounts", minimum=2, maximum=5)
     _positive_int(time_window_seconds, "time_window_seconds")
     validated = normalize_events(events)
     by_source: dict[str, list[dict[str, Any]]] = {}
