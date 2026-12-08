@@ -11,12 +11,13 @@ import re
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from app.log_parser import normalize_events
-from app.storage import EXPECTED_TABLE_DEFINITIONS, StorageError, _canonical_sql
+from app.storage import EXPECTED_TABLE_DEFINITIONS, StorageError, _canonical_sql, _prepare_alert, _insert_alert_records
+from app.time_utils import format_utc_timestamp
 
 BATCH_SCHEMA_VERSION = 3
 BATCH_CONTRACT_VERSION = 1
