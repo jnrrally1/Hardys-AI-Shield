@@ -71,8 +71,8 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         if alert["pattern_code"] != expected_code:
             raise Priority2ContractError("Priority 2 pattern code does not match the rule")
     else:
-        if alert["origin_class"] not in {"cross_site", "missing"}:
+        if not isinstance(alert["origin_class"], str) or alert["origin_class"] not in {"cross_site", "missing"}:
             raise Priority2ContractError("CSRF origin class is invalid")
-        if alert["csrf_decision"] not in {"failed", "missing"}:
+        if not isinstance(alert["csrf_decision"], str) or alert["csrf_decision"] not in {"failed", "missing"}:
             raise Priority2ContractError("CSRF decision is invalid")
     return dict(alert)
