@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -86,22 +87,23 @@ def persist_verified_additional_batch(
         descriptor = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(descriptor)
         descriptor = None
-        with sqlite3.connect(str(target)) as connection:
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.execute(_METADATA_SQL)
-            connection.execute(_BATCH_SQL)
-            connection.execute(
-                "INSERT INTO store_metadata (singleton, schema_version) VALUES (1, ?)",
-                (STORE_SCHEMA_VERSION,),
-            )
-            connection.execute(
-                """INSERT INTO evidence_batches
-                (batch_id, contract_version, events_json, configuration_json,
-                 baseline_json, alerts_json, verified_alert_count, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (batch_id, contract_version, *payloads,
-                 verification["verified_alert_count"], created_at),
-            )
+        with closing(sqlite3.connect(str(target))) as connection:
+            with connection:
+                connection.execute("PRAGMA foreign_keys = ON")
+                connection.execute(_METADATA_SQL)
+                connection.execute(_BATCH_SQL)
+                connection.execute(
+                    "INSERT INTO store_metadata (singleton, schema_version) VALUES (1, ?)",
+                    (STORE_SCHEMA_VERSION,),
+                )
+                connection.execute(
+                    """INSERT INTO evidence_batches
+                    (batch_id, contract_version, events_json, configuration_json,
+                     baseline_json, alerts_json, verified_alert_count, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (batch_id, contract_version, *payloads,
+                     verification["verified_alert_count"], created_at),
+                )
         return {
             "batch_id": batch_id,
             "contract_version": contract_version,
@@ -131,11 +133,23 @@ def load_verified_additional_batch(database_path: Any, batch_id: str) -> dict[st
 
     uri = "file:" + quote(str(target), safe="/") + "?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True) as connection:
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
             connection.execute("PRAGMA query_only = ON")
             integrity = connection.execute("PRAGMA integrity_check").fetchone()
             if integrity != ("ok",):
                 raise AdditionalEvidenceStoreError("Additional evidence database integrity check failed")
+            objects = connection.execute(
+                "SELECT type, name, sql FROM sqlite_master "
+                "WHERE type IN ('table', 'view', 'trigger') AND name NOT LIKE 'sqlite_%' "
+                "ORDER BY type, name"
+            ).fetchall()
+            expected = {
+                ("table", "store_metadata", " ".join(_METADATA_SQL.split())),
+                ("table", "evidence_batches", " ".join(_BATCH_SQL.split())),
+            }
+            actual = {(kind, name, " ".join(sql.split())) for kind, name, sql in objects}
+            if actual != expected:
+                raise AdditionalEvidenceStoreError("Additional evidence store schema is invalid")
             metadata = connection.execute(
                 "SELECT schema_version FROM store_metadata WHERE singleton = 1"
             ).fetchone()
