@@ -1,6 +1,6 @@
 # Priority 2 — Web application, API and data security catalogue
 
-**Status:** Proposed catalogue; not implemented or approved for runtime detection  
+**Status:** Partially implemented on an isolated branch; remaining rules and integration are outstanding  
 **Branch:** `additional-rules/priority-2-application-security`  
 **Base:** Original `main` baseline `def29341fdcb4a569a70d84a182aacc1d88eed81`  
 **Scope:** 30 candidate rules in three domains, implemented in batches of three  
@@ -66,11 +66,17 @@ Each batch contains three rules. Batches are kept in catalogue order:
 9. DATA-005–DATA-007
 10. DATA-008–DATA-010
 
+## Implementation status
+
+- Implemented with isolated detectors, strict alert validation, independent replay, and synthetic tests: WEB-001–010, API-001–010, DATA-001–007.
+- Not yet implemented: DATA-008–010.
+- Evidence persistence, reviewer/dashboard integration, full fixed-label evaluation, and final audit remain outstanding.
+
 ## Required design work before detector implementation
 
 The existing v1 event contract cannot express web requests, API authorization context, or data-access lifecycle. Priority 2 therefore requires a separately versioned synthetic event contract before dependent detectors are written. Do not broaden the v1 parser or repurpose the v2 session/privilege event types.
 
-The future contract should use bounded enums and synthetic correlation references for:
+The v3 contract uses bounded enums and synthetic correlation references for:
 - Web request class, method, pattern classification, origin-validation outcome, and response classification
 - API endpoint class, authentication/authorization decision, rate-limit decision, fictional account context, and synthetic token reference
 - Data operation, record category, record-count bands, export/download correlation, permission outcome, and fictional owner/actor account references
