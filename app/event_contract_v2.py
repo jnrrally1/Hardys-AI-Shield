@@ -114,6 +114,10 @@ def normalize_v2_event(event: Any) -> dict[str, Any]:
         or event["action_code"] not in PRIVILEGED_ACTIONS
     ):
         raise ValueError("Privileged action code is not allowlisted")
+    if "role_after" in event and event["role_before"] == event["role_after"]:
+        raise ValueError("A completed role change must change the role")
+    if "role_requested" in event and event["role_before"] == event["role_requested"]:
+        raise ValueError("A role-change request must request a different role")
     if "baseline_version" in event and (
         type(event["baseline_version"]) is not int or event["baseline_version"] != 1
     ):
