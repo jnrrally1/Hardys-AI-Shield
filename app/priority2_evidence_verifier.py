@@ -1,4 +1,4 @@
-"""Independent replay verifier for Priority 2 WEB-001 through WEB-010 and API-001 through API-002."""
+"""Independent replay verifier for Priority 2 WEB-001 through WEB-010 and API-001 through API-005."""
 
 import json
 from datetime import datetime, timedelta
@@ -23,6 +23,9 @@ _MESSAGES = {
     "WEB-010": "A synthetic web request had malformed request metadata or an unexpected response classification.",
     "API-001": "One fictional API account and simulated source produced an unusually high request count in a short window.",
     "API-002": "One fictional API account and simulated source accessed many distinct API endpoint classes in a short window.",
+    "API-003": "One fictional API account and simulated source received repeated denied API authorization decisions.",
+    "API-004": "One synthetic token reference appeared across multiple fictional accounts or an unusual number of simulated sources; this does not establish token theft or ownership.",
+    "API-005": "An API request fell outside the supplied versioned synthetic role-to-endpoint policy; the recorded authorization outcome is shown without inferring access.",
 }
 
 
@@ -167,6 +170,116 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "distinct_endpoint_count": distinct,
                     "endpoint_classes": endpoint_classes, "minimum_endpoints": 5,
                 })
+
+    # API-003: replay denied authorization counts per fictional account/source pair.
+    denied_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed" and event["authorization_decision"] == "denied":
+            denied_groups.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    for (username, source), group in sorted(denied_groups.items()):
+        ordered = sorted(group, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=300)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            candidates.append((len(selected), endpoint, selected))
+        if candidates:
+            count, endpoint, selected = min(
+                candidates,
+                key=lambda item: (-item[0], item[1], tuple(row["event_id"] for row in item[2])),
+            )
+            if count >= 5:
+                representative = selected[-1]
+                spec = RULES["API-003"]
+                expected.append({
+                    "rule_id": "API-003", "rule": spec["name"], "username": username,
+                    "count": count, "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 300, "severity": spec["severity"],
+                    "message": _MESSAGES["API-003"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "simulated_source_id": source, "minimum_count": 5,
+                })
+
+    # API-004: group only by synthetic token reference; replay distinct accounts/sources.
+    token_groups: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        if event["event_type"] == "api_request_observed":
+            token_groups.setdefault(event["token_ref"], []).append(event)
+    for token_ref, group in sorted(token_groups.items()):
+        ordered = sorted(group, key=lambda item: (item["timestamp"], item["event_id"]))
+        candidates = []
+        for endpoint_event in ordered:
+            endpoint = datetime.fromisoformat(endpoint_event["timestamp"].replace("Z", "+00:00"))
+            start = endpoint - timedelta(seconds=3600)
+            selected = [
+                item for item in ordered
+                if start <= datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00")) <= endpoint
+            ]
+            usernames = sorted({item["username"] for item in selected})
+            sources = sorted({item["simulated_source_id"] for item in selected})
+            candidates.append((len(usernames), len(sources), len(selected), endpoint, selected, usernames, sources))
+        if candidates:
+            _, _, _, endpoint, selected, usernames, sources = min(
+                candidates,
+                key=lambda item: (
+                    -item[0], -item[1], -item[2], item[3],
+                    tuple(row["event_id"] for row in item[4]),
+                ),
+            )
+            if len(usernames) >= 2 or len(sources) >= 3:
+                representative = selected[-1]
+                spec = RULES["API-004"]
+                expected.append({
+                    "rule_id": "API-004", "rule": spec["name"],
+                    "username": usernames[0], "count": len(selected),
+                    "related_event_ids": [row["event_id"] for row in selected],
+                    "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "time_window_seconds": 3600, "severity": spec["severity"],
+                    "message": _MESSAGES["API-004"],
+                    "request_ref": representative["request_ref"],
+                    "endpoint_class": representative["endpoint_class"],
+                    "token_ref": token_ref,
+                    "distinct_username_count": len(usernames),
+                    "distinct_source_count": len(sources),
+                    "minimum_distinct_usernames": 2,
+                    "minimum_distinct_sources": 3,
+                    "usernames": usernames, "simulated_source_ids": sources,
+                })
+
+    # API-005: replay role/endpoint policy mismatches without importing detector code.
+    role_policy = {
+        "student": {"profile_read", "enrolment_read", "results_read"},
+        "staff": {"profile_read", "enrolment_read", "results_read", "finance_read"},
+        "support": {"profile_read", "enrolment_read", "account_update"},
+        "administrator": {
+            "profile_read", "enrolment_read", "results_read", "finance_read",
+            "account_update", "admin_role", "data_export",
+        },
+    }
+    for event in sorted(events, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "api_request_observed"
+                and event["endpoint_class"] in role_policy
+                and event["endpoint_class"] not in role_policy[event["actor_role"]]):
+            spec = RULES["API-005"]
+            expected.append({
+                "rule_id": "API-005", "rule": spec["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": spec["severity"], "message": _MESSAGES["API-005"],
+                "request_ref": event["request_ref"],
+                "endpoint_class": event["endpoint_class"],
+                "actor_role": event["actor_role"],
+                "target_username": event["target_username"],
+                "authorization_decision": event["authorization_decision"],
+                "policy_version": 1,
+            })
     return expected
 
 
