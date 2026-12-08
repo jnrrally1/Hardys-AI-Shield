@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.detection_batches import create_fresh_batch_database, persist_detection_batch
 from app.evidence_store import (
+    EvidenceStoreError,
     EvidenceStorePathOccupied,
     create_fresh_evidence_database,
     persist_detection_evidence_set,
@@ -100,13 +101,12 @@ class PersistedEvidenceStoreTests(unittest.TestCase):
             connection.commit()
         finally:
             connection.close()
-        result = verify_persisted_evidence_set(self.evidence_path, saved["evidence_set_id"])
-        self.assertEqual(result["status"], "invalid")
-        self.assertEqual(result["evidence_integrity_status"], "mismatch")
+        with self.assertRaises(EvidenceStoreError):
+            verify_persisted_evidence_set(self.evidence_path, saved["evidence_set_id"])
 
     def test_duplicate_batch_evidence_is_rejected_without_replacement(self):
         self.persist()
-        with self.assertRaises(Exception):
+        with self.assertRaises(EvidenceStoreError):
             self.persist()
         result = verify_persisted_evidence_set(self.evidence_path, self.persist_id())
         self.assertEqual(result["replay_status"], "matched")
