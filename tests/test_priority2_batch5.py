@@ -102,7 +102,7 @@ class Priority2BatchFiveTests(unittest.TestCase):
         self.assertEqual(detect_api_authorization_denial_burst([
             *events[:4], api(10, 301, authorization_decision="denied"),
         ]), [])
-        allowed = [api(11, i, authorization_decision="allowed") for i in range(5)]
+        allowed = [api(11 + i, i, authorization_decision="allowed") for i in range(5)]
         self.assertEqual(detect_api_authorization_denial_burst(allowed), [])
 
     def test_api003_separates_account_and_source_groups(self):
