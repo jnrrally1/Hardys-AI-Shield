@@ -122,6 +122,11 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
     def test_failure_classification_malformed_persisted_json_is_invalid(self):
         evidence_set_id = self._persist_zero_alert_evidence()
         with sqlite3.connect(self.evidence_db) as connection:
+            # Simulate privileged file-level tampering: ordinary SQL updates are
+            # correctly blocked by the immutability triggers, so remove those
+            # guards only inside this disposable adversarial-test database.
+            connection.execute("DROP TRIGGER evidence_sets_no_update_finalized")
+            connection.execute("DROP TRIGGER evidence_sets_finalize_once")
             connection.execute(
                 "UPDATE detection_evidence_sets SET envelope_json=? WHERE evidence_set_id=?",
                 ("{", evidence_set_id),
