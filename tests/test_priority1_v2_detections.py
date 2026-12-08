@@ -52,9 +52,15 @@ class PriorityOneV2Tests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["rule_id"], "SESSION-001")
         self.assertEqual(alerts[0]["count"], 4)
-        closed = events + [event(14, "fictional_user_01", "session_terminated", 4,
-                                 session_ref="SIMSESSION-session0010")]
-        self.assertEqual(detect_concurrent_sessions(closed, maximum_active_sessions=3), [])
+        closed_before_next_create = events[:3] + [
+            event(14, "fictional_user_01", "session_terminated", 3,
+                  session_ref="SIMSESSION-session0010"),
+            event(15, "fictional_user_01", "session_created", 4,
+                  session_ref="SIMSESSION-session0014"),
+        ]
+        self.assertEqual(
+            detect_concurrent_sessions(closed_before_next_create, maximum_active_sessions=3), []
+        )
 
     def test_session002_requires_activity_strictly_after_expiry(self):
         session = "SIMSESSION-session0020"
