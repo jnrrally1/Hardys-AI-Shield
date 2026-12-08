@@ -13,7 +13,8 @@ existing event, detector, evidence, database, or dashboard contract.
 3. The aggregator validates the common fields it relies on, retains a deep copy
    of the complete original alert, and never mutates or reinterprets it.
 4. Exact repeats are keyed by contract, rule ID, sorted event references, and
-   timestamp. The original alert is retained with a duplicate count.
+   timestamp and canonical full alert payload. Different payload details are not
+  suppressed. The original alert is retained with a duplicate count.
 5. Distinct alerts connect only when they share a synthetic event reference and
    timestamps are within the configured bounded window. Connected components
    are emitted as advisory incidents.
