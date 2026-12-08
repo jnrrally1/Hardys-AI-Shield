@@ -165,10 +165,15 @@ class PersistentBatchTests(unittest.TestCase):
         persist_detection_batch(self.path, BATCH_ID, events, [make_alert(events)])
         con = sqlite3.connect(self.path)
         try:
+            # Simulate a privileged file/database editor bypassing ordinary
+            # application protections, then restore the exact trigger definition.
+            trigger = BATCH_TRIGGER_DEFINITIONS["batch_events_protect_finalized_source_update"]
+            con.execute("DROP TRIGGER batch_events_protect_finalized_source_update")
             con.execute(
                 "UPDATE security_events SET timestamp='2026-01-15T09:00:04Z' WHERE event_id=?",
                 (events[0]["event_id"],),
             )
+            con.execute(trigger)
             con.commit()
         finally:
             con.close()
