@@ -123,6 +123,16 @@ class EvidenceStoreAdversarialTests(unittest.TestCase):
         result = verify_detection_evidence_set(self.evidence_path, self.evidence_set_id)
         self.assertEqual(result["status"], "invalid")
 
+    def test_deeply_nested_envelope_is_rejected_before_json_parsing(self):
+        nested = "[" * 65 + "0" + "]" * 65
+        self._privileged_update(
+            "detection_evidence_sets", "envelope_json", nested,
+            "evidence_set_id", self.evidence_set_id, "evidence_sets_no_update_finalized",
+        )
+        result = verify_detection_evidence_set(self.evidence_path, self.evidence_set_id)
+        self.assertEqual(result["status"], "invalid")
+        self.assertEqual(result["reason_codes"], ["EVIDENCE_STORE_OR_CONTENT_INVALID"])
+
     def test_marker_identity_tampering_fails_closed(self):
         marker = self.evidence_path.with_name("." + self.evidence_path.name + ".evidence-store-created")
         marker.write_text('{"store_id":"00000000-0000-4000-8000-000000000002","schema_version":4,"store":"persistent-detection-evidence"}', encoding="utf-8")
