@@ -67,9 +67,9 @@ def normalize_v2_event(event: Any) -> dict[str, Any]:
         raise ValueError("Only explicitly simulated events are accepted")
     if not isinstance(event["event_id"], str) or not _EVENT_ID.fullmatch(event["event_id"]):
         raise ValueError("Event ID is invalid")
-    if event["username"] not in VALID_USERNAMES:
+    if not isinstance(event["username"], str) or event["username"] not in VALID_USERNAMES:
         raise ValueError("Username must be a documented fictional test account")
-    if event["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
+    if not isinstance(event["simulated_source_id"], str) or event["simulated_source_id"] not in VALID_SIMULATED_SOURCE_IDS:
         raise ValueError("Simulated source ID is invalid")
     _utc(event["timestamp"])
 
@@ -84,20 +84,35 @@ def normalize_v2_event(event: Any) -> dict[str, Any]:
             raise ValueError(message)
 
     for field in ("actor_username", "target_username"):
-        if field in event and event[field] not in VALID_USERNAMES:
+        if field in event and (
+            not isinstance(event[field], str) or event[field] not in VALID_USERNAMES
+        ):
             raise ValueError("Actor or target must be a documented fictional account")
     if "target_username" in event and event["username"] != event["target_username"]:
         raise ValueError("Event username must match its target account")
-    if "actor_role" in event and event["actor_role"] not in ROLES:
+    if "actor_role" in event and (
+        not isinstance(event["actor_role"], str) or event["actor_role"] not in ROLES
+    ):
         raise ValueError("Role value is not allowlisted")
     for field in ("role_before", "role_requested", "role_after"):
-        if field in event and event[field] not in ROLES:
+        if field in event and (
+            not isinstance(event[field], str) or event[field] not in ROLES
+        ):
             raise ValueError("Role value is not allowlisted")
-    if "authorization_decision" in event and event["authorization_decision"] not in {"allowed", "denied"}:
+    if "authorization_decision" in event and (
+        not isinstance(event["authorization_decision"], str)
+        or event["authorization_decision"] not in {"allowed", "denied"}
+    ):
         raise ValueError("Authorization decision is invalid")
-    if "resource_class" in event and event["resource_class"] not in RESOURCE_CLASSES:
+    if "resource_class" in event and (
+        not isinstance(event["resource_class"], str)
+        or event["resource_class"] not in RESOURCE_CLASSES
+    ):
         raise ValueError("Resource class is not allowlisted")
-    if "action_code" in event and event["action_code"] not in PRIVILEGED_ACTIONS:
+    if "action_code" in event and (
+        not isinstance(event["action_code"], str)
+        or event["action_code"] not in PRIVILEGED_ACTIONS
+    ):
         raise ValueError("Privileged action code is not allowlisted")
     if "baseline_version" in event and (
         type(event["baseline_version"]) is not int or event["baseline_version"] != 1
