@@ -1,6 +1,6 @@
 # Priority 2 — Web application, API and data security catalogue
 
-**Status:** Partially implemented on an isolated branch; remaining rules and integration are outstanding  
+**Status:** All 30 catalogue rules implemented on an isolated branch; integration and final validation remain outstanding  
 **Branch:** `additional-rules/priority-2-application-security`  
 **Base:** Original `main` baseline `def29341fdcb4a569a70d84a182aacc1d88eed81`  
 **Scope:** 30 candidate rules in three domains, implemented in batches of three  
@@ -68,8 +68,8 @@ Each batch contains three rules. Batches are kept in catalogue order:
 
 ## Implementation status
 
-- Implemented with isolated detectors, strict alert validation, independent replay, and synthetic tests: WEB-001–010, API-001–010, DATA-001–007.
-- Not yet implemented: DATA-008–010.
+- Implemented with isolated detectors, strict alert validation, independent replay, and synthetic tests: WEB-001–010, API-001–010, DATA-001–010.
+- All catalogue rules have isolated detector and replay implementations; evidence persistence, reviewer/dashboard integration, fixed-label evaluation, and final audit remain outstanding.
 - Evidence persistence, reviewer/dashboard integration, full fixed-label evaluation, and final audit remain outstanding.
 
 ## Required design work before detector implementation
@@ -79,7 +79,7 @@ The existing v1 event contract cannot express web requests, API authorization co
 The v3 contract uses bounded enums and synthetic correlation references for:
 - Web request class, method, pattern classification, origin-validation outcome, and response classification
 - API endpoint class, authentication/authorization decision, rate-limit decision, fictional account context, and synthetic token reference
-- Data operation, record category, record-count bands, export/download correlation, permission outcome, and fictional owner/actor account references
+- Data operation, record category, record-count bands, export/download correlation, permission outcome, fictional owner/actor account references, and explicit synthetic timing-baseline classifications
 
 Do not accept or store raw request bodies, SQL strings, scripts, shell commands, file contents, full URLs, IP addresses, bearer tokens, cookies, credentials, student/staff records, or other personal data. Pattern indicators should be preclassified synthetic labels, not executable payloads.
 
