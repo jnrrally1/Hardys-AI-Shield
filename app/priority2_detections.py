@@ -28,6 +28,9 @@ _MESSAGES = {
     "API-009": "A fictional API client received repeated explicit rate-limit decisions within the configured window.",
     "API-010": "An API request was authorized despite a missing or invalid authentication classification; this is an inconsistency indicator, not proof of bypass.",
     "DATA-001": "A fictional account read an unusually large synthetic record volume in one data category within the configured window.",
+    "DATA-002": "A fictional account retrieved a large aggregate volume of synthetic records across data categories within the configured window.",
+    "DATA-003": "A fictional account accessed a synthetic sensitive or restricted data category; this is a review indicator, not proof of misuse.",
+    "DATA-004": "A fictional account performed repeated synthetic download operations within the configured window.",
 }
 
 
@@ -669,5 +672,109 @@ def detect_excessive_data_record_access(
             "operation_ref": representative["operation_ref"],
             "record_category": category, "simulated_source_id": source,
             "record_count_total": total, "minimum_record_count": minimum_record_count,
+        })
+    return alerts
+
+
+
+def detect_bulk_data_extraction(
+    events: Any, minimum_record_count: int = 5000,
+    time_window_seconds: int = 600,
+) -> list[dict[str, Any]]:
+    """DATA-002: aggregate allowed read/download volume across data categories."""
+    if type(minimum_record_count) is not int or not 1 <= minimum_record_count <= 1_000_000:
+        raise ValueError("minimum_record_count must be an integer from 1 through 1000000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] in {"read", "download"}
+                and event["authorization_decision"] == "allowed"):
+            grouped.setdefault((event["username"], event["simulated_source_id"]), []).append(event)
+    alerts = []
+    for (username, source), members in sorted(grouped.items()):
+        best = _best_data_read_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, total = best
+        if total < minimum_record_count:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "DATA-002", "rule": RULES["DATA-002"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["DATA-002"]["severity"], "message": _MESSAGES["DATA-002"],
+            "operation_ref": representative["operation_ref"],
+            "record_category": representative["record_category"],
+            "simulated_source_id": source,
+            "record_count_total": total, "minimum_record_count": minimum_record_count,
+        })
+    return alerts
+
+
+def detect_sensitive_data_access_anomalies(events: Any) -> list[dict[str, Any]]:
+    """DATA-003: flag allowed access to synthetic sensitive finance/identity categories."""
+    batch = normalize_v3_events(events)
+    alerts = []
+    for event in sorted(batch, key=lambda item: (item["timestamp"], item["event_id"])):
+        if (event["event_type"] == "data_access_observed"
+                and event["authorization_decision"] == "allowed"
+                and event["sensitivity"] in {"sensitive", "restricted"}
+                and event["record_category"] in {"finance", "identity"}):
+            alerts.append({
+                "rule_id": "DATA-003", "rule": RULES["DATA-003"]["name"],
+                "username": event["username"], "count": 1,
+                "related_event_ids": [event["event_id"]],
+                "detection_timestamp": event["timestamp"], "time_window_seconds": 1,
+                "severity": RULES["DATA-003"]["severity"], "message": _MESSAGES["DATA-003"],
+                "operation_ref": event["operation_ref"],
+                "record_category": event["record_category"],
+                "sensitivity": event["sensitivity"],
+                "owner_username": event["owner_username"],
+                "authorization_decision": event["authorization_decision"],
+            })
+    return alerts
+
+
+def detect_unusual_download_activity(
+    events: Any, minimum_downloads: int = 5, time_window_seconds: int = 300,
+) -> list[dict[str, Any]]:
+    """DATA-004: repeated allowed downloads per fictional account/source/category."""
+    if type(minimum_downloads) is not int or not 2 <= minimum_downloads <= 10_000:
+        raise ValueError("minimum_downloads must be an integer from 2 through 10000")
+    if type(time_window_seconds) is not int or not 1 <= time_window_seconds <= 3600:
+        raise ValueError("time_window_seconds must be an integer from 1 through 3600")
+    batch = normalize_v3_events(events)
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for event in batch:
+        if (event["event_type"] == "data_access_observed"
+                and event["operation_type"] == "download"
+                and event["authorization_decision"] == "allowed"):
+            key = (event["username"], event["simulated_source_id"], event["record_category"])
+            grouped.setdefault(key, []).append(event)
+    alerts = []
+    for (username, source, category), members in sorted(grouped.items()):
+        best = _best_api_window(members, time_window_seconds)
+        if best is None:
+            continue
+        selected, endpoint, _ = best
+        if len(selected) < minimum_downloads:
+            continue
+        representative = selected[-1]
+        alerts.append({
+            "rule_id": "DATA-004", "rule": RULES["DATA-004"]["name"],
+            "username": username, "count": len(selected),
+            "related_event_ids": [event["event_id"] for event in selected],
+            "detection_timestamp": endpoint.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "time_window_seconds": time_window_seconds,
+            "severity": RULES["DATA-004"]["severity"], "message": _MESSAGES["DATA-004"],
+            "operation_ref": representative["operation_ref"],
+            "record_category": category, "simulated_source_id": source,
+            "minimum_count": minimum_downloads,
         })
     return alerts
