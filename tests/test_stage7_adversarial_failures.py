@@ -95,6 +95,45 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
         self.assertEqual(restored["event_count"], 1)
         self.assertEqual(restored["alert_count"], 0)
 
+    def _persist_zero_alert_evidence(self):
+        result = persist_detection_evidence_set(
+            self.evidence_db, self.batch_db, self.batch_id, [],
+            CONFIGURATION, FICTIONAL_LOGIN_BASELINES_V1,
+        )
+        return result["evidence_set_id"]
+
+    def test_failure_classification_missing_set_is_unverifiable(self):
+        result = evidence_store.verify_detection_evidence_set(
+            self.evidence_db, "evidence-v2:" + "0" * 64
+        )
+        self.assertEqual(result["status"], "unverifiable")
+        self.assertEqual(result["reason_codes"], ["EVIDENCE_SET_NOT_FOUND"])
+
+    def test_failure_classification_missing_external_store_is_unavailable_not_invalid(self):
+        evidence_set_id = self._persist_zero_alert_evidence()
+        missing_source = self.root / "source-store-not-present.sqlite"
+        result = evidence_store.verify_detection_evidence_set(
+            self.evidence_db, evidence_set_id, missing_source
+        )
+        self.assertEqual(result["status"], "verified_replay_internal_digests_only")
+        self.assertEqual(result["replay_status"], "matched")
+        self.assertEqual(result["external_batch_comparison"], "unavailable")
+
+    def test_failure_classification_malformed_persisted_json_is_invalid(self):
+        evidence_set_id = self._persist_zero_alert_evidence()
+        with sqlite3.connect(self.evidence_db) as connection:
+            connection.execute(
+                "UPDATE detection_evidence_sets SET envelope_json=? WHERE evidence_set_id=?",
+                ("{", evidence_set_id),
+            )
+        result = evidence_store.verify_detection_evidence_set(
+            self.evidence_db, evidence_set_id
+        )
+        self.assertEqual(result["status"], "invalid")
+        self.assertEqual(
+            result["reason_codes"], ["EVIDENCE_STORE_OR_CONTENT_INVALID"]
+        )
+
     def test_injected_membership_failure_rolls_back_schema_v3_batch(self):
         database = self.root / "batch-rollback-v3.sqlite"
         create_fresh_batch_database(database)
