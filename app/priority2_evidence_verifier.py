@@ -1,4 +1,4 @@
-"""Independent replay verifier for Priority 2 WEB-001 through WEB-003."""
+"""Independent replay verifier for Priority 2 WEB-001 through WEB-006."""
 
 import json
 from typing import Any
@@ -13,6 +13,9 @@ _MESSAGES = {
     "WEB-001": "A synthetic web request carried a preclassified SQL-injection indicator; this is not proof of exploitation.",
     "WEB-002": "A synthetic web request carried a preclassified cross-site-scripting indicator; this is not proof of execution.",
     "WEB-003": "A synthetic request had a cross-site or missing origin together with a failed or missing CSRF validation decision.",
+    "WEB-004": "A synthetic web request carried a preclassified path-traversal indicator; this is not proof of file access.",
+    "WEB-005": "A synthetic web request carried a preclassified file-inclusion indicator; this is not proof of file inclusion.",
+    "WEB-006": "A synthetic web request carried a preclassified command-injection indicator; this is not proof of command execution.",
 }
 
 
@@ -30,6 +33,12 @@ def _expected(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             matches.append(("WEB-001", {"pattern_code": "sqli"}))
         if "xss" in event["pattern_codes"]:
             matches.append(("WEB-002", {"pattern_code": "xss"}))
+        if "path_traversal" in event["pattern_codes"]:
+            matches.append(("WEB-004", {"pattern_code": "path_traversal"}))
+        if "file_inclusion" in event["pattern_codes"]:
+            matches.append(("WEB-005", {"pattern_code": "file_inclusion"}))
+        if "command_injection" in event["pattern_codes"]:
+            matches.append(("WEB-006", {"pattern_code": "command_injection"}))
         if event["origin_class"] in {"cross_site", "missing"} and event["csrf_decision"] in {"failed", "missing"}:
             matches.append(("WEB-003", {
                 "origin_class": event["origin_class"],
