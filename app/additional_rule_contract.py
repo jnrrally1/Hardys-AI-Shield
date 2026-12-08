@@ -12,7 +12,7 @@ from app.log_parser import VALID_EVENT_TYPES, VALID_USERNAMES
 CONTRACT_VERSION = "additional-rules-v1"
 MAX_WINDOW_SECONDS = 86_400
 MAX_THRESHOLD = 100
-_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\\Z")
+_EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
 
 _RULES = {
     "AUTH-004": {
