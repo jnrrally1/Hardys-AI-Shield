@@ -25,6 +25,16 @@ def _time(event: dict[str, Any]) -> datetime:
     return datetime.strptime(event["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
 
 
+_MESSAGES = {
+    "SESSION-001": "The number of concurrently active fictional sessions exceeded the configured account limit.",
+    "SESSION-002": "Synthetic activity was recorded strictly after the referenced session expiry.",
+    "SESSION-003": "Multiple fictional sessions were created and terminated within the configured window; this is a churn indicator, not proof of abuse.",
+    "PRIV-001": "A fictional role-change attempt was explicitly denied; no successful privilege change is implied.",
+    "PRIV-002": "An allowed resource access followed a recorded role change with the same synthetic change reference; causation and authorization are not established.",
+    "PRIV-003": "A fictional privileged action was outside the supplied versioned role/action baseline.",
+}
+
+
 def _record(rule_id: str, username: str, refs: list[str], timestamp: str,
             window: int, **extra: Any) -> dict[str, Any]:
     spec = RULES[rule_id]
@@ -36,6 +46,7 @@ def _record(rule_id: str, username: str, refs: list[str], timestamp: str,
         "detection_timestamp": timestamp,
         "time_window_seconds": window,
         "severity": spec["severity"],
+        "message": _MESSAGES[rule_id],
         **extra,
     }
 
