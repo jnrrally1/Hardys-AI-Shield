@@ -167,10 +167,11 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
         raise Priority2ContractError("Priority 2 alert timestamp is invalid") from None
     if not isinstance(alert["message"], str) or not alert["message"].strip():
         raise Priority2ContractError("Priority 2 alert message is invalid")
-    if rule_id == "DATA-001":
+    if rule_id.startswith("DATA-"):
         if not isinstance(alert["operation_ref"], str) or not _REQUEST_REF.fullmatch(alert["operation_ref"]):
             raise Priority2ContractError("Priority 2 operation reference is invalid")
-        if alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}:
+        if (not isinstance(alert["record_category"], str)
+                or alert["record_category"] not in {"profile", "enrolment", "results", "finance", "identity"}):
             raise Priority2ContractError("Priority 2 record category is invalid")
     else:
         if not isinstance(alert["request_ref"], str) or not _REQUEST_REF.fullmatch(alert["request_ref"]):
