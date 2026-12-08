@@ -253,7 +253,7 @@ def persist_detection_evidence_set(
         raise ValueError("Evidence set exceeds the record limit")
     config_id, config_digest, config_json = _snapshot(
         configuration, "ug-ienabler-ai-shield/configuration/v1")
-    uses_baseline = any(item["rule_id"] == "AUTH-003" for item in evidence)
+    uses_baseline = True  # AUTH-003 baseline is required to replay the complete six-rule decision context.
     baseline_id = baseline_digest = baseline_json = None
     if uses_baseline:
         baseline_id, baseline_digest, baseline_json = _snapshot(
