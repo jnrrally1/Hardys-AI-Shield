@@ -20,6 +20,9 @@ _RULES = {
     "WEB-004": ("path_traversal_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
     "WEB-005": ("file_inclusion_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
     "WEB-006": ("command_injection_indicator", "medium", {"request_ref", "endpoint_class", "pattern_code"}),
+    "WEB-007": ("directory_enumeration_indicator", "medium", {"request_ref", "endpoint_class", "path_class"}),
+    "WEB-008": ("sensitive_endpoint_probe_indicator", "medium", {"request_ref", "endpoint_class", "path_class"}),
+    "WEB-009": ("suspicious_http_method_indicator", "medium", {"request_ref", "endpoint_class", "http_method", "method_policy_version"}),
 }
 RULES = MappingProxyType({
     key: MappingProxyType({"name": item[0], "severity": item[1], "extra_fields": frozenset(item[2])})
@@ -77,9 +80,33 @@ def validate_priority2_alert(rule_id: str, alert: Any) -> dict[str, Any]:
     if rule_id in pattern_by_rule:
         if alert["pattern_code"] != pattern_by_rule[rule_id]:
             raise Priority2ContractError("Priority 2 pattern code does not match the rule")
-    else:
+    elif rule_id == "WEB-003":
         if not isinstance(alert["origin_class"], str) or alert["origin_class"] not in {"cross_site", "missing"}:
             raise Priority2ContractError("CSRF origin class is invalid")
         if not isinstance(alert["csrf_decision"], str) or alert["csrf_decision"] not in {"failed", "missing"}:
             raise Priority2ContractError("CSRF decision is invalid")
+    elif rule_id == "WEB-007":
+        if alert["path_class"] not in {"unusual", "nonexistent"}:
+            raise Priority2ContractError("Directory enumeration path class is invalid")
+    elif rule_id == "WEB-008":
+        if alert["path_class"] != "restricted" or alert["endpoint_class"] not in {
+            "admin_console", "finance", "upload", "download",
+        }:
+            raise Priority2ContractError("Sensitive endpoint classification is invalid")
+    elif rule_id == "WEB-009":
+        method_policy = {
+            "home": {"GET", "HEAD"}, "login": {"GET", "POST"},
+            "account": {"GET", "POST", "PATCH"}, "enrolment": {"GET", "POST"},
+            "results": {"GET"}, "finance": {"GET", "POST"},
+            "admin_console": {"GET", "POST", "PATCH"},
+            "upload": {"POST"}, "download": {"GET"},
+        }
+        if (type(alert["method_policy_version"]) is not int
+                or alert["method_policy_version"] != 1
+                or alert["endpoint_class"] not in method_policy
+                or alert["http_method"] not in {
+                    "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "TRACE", "CONNECT",
+                }
+                or alert["http_method"] in method_policy[alert["endpoint_class"]]):
+            raise Priority2ContractError("Synthetic endpoint method policy mismatch is invalid")
     return dict(alert)
