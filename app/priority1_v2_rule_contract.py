@@ -22,6 +22,7 @@ _RULE_FIELDS = {
 _EVENT_ID = re.compile(r"SIM-[0-9a-f]{32}-[0-9]{4}\Z")
 _SESSION_REF = re.compile(r"SIMSESSION-[a-z0-9]{8,32}\Z")
 _REFERENCE = re.compile(r"SIMREF-[a-z0-9]{8,32}\Z")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
 
 def validate_priority1_v2_alert(alert):
