@@ -239,8 +239,8 @@ class CrossContractCorrelationTests(unittest.TestCase):
     def test_corr001_same_first_failure_keeps_earliest_complete_chain(self):
         events = chain()
         events["v1"].append(v1(5, "login_success", second=12))
-        events["v2"].append(v2_role_change(number=11, second=21))
-        events["v3"].append(v3_export(number=21, second=22))
+        events["v2"].append(v2_role_change(number=11, second=11))
+        events["v3"].append(v3_export(number=21, second=12))
         incidents = correlate_cross_contract_events(events)
         self.assertEqual(len(incidents), 1)
         self.assertEqual(incidents[0]["contributing_event_ids"][-3:],
@@ -285,9 +285,9 @@ class CrossContractCorrelationTests(unittest.TestCase):
     def test_corr002_correlation_window_includes_exact_terminal_boundary(self):
         events = {"v1": [v1_reset(40, 0), v1_reset(41, 1)],
                   "v2": [v2_session(second=899)], "v3": [v3_api(second=900)], "v4": []}
-        self.assertEqual(len(correlate_cross_contract_events(events)), 1)
+        self.assertEqual(len(correlate_cross_contract_events(events, auth_failure_window_seconds=900)), 1)
         events["v3"] = [v3_api(second=901)]
-        self.assertEqual(correlate_cross_contract_events(events), [])
+        self.assertEqual(correlate_cross_contract_events(events, auth_failure_window_seconds=900), [])
 
     def test_deterministic_output_and_empty_batch_rejected(self):
         first = correlate_cross_contract_events(chain())
