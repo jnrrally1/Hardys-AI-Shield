@@ -21,10 +21,14 @@ The original grouping loop compared every pair of alerts sharing an event ID.
 With the documented maxima (1,000 unique alerts and 500 references per alert),
 the same alert pair could be compared repeatedly for each of 500 shared IDs.
 
-The grouping pass now links only consecutive timestamp-sorted observations
-for each event ID. This preserves connected components of the full pairwise
-time-window graph while reducing repeated work. A maximum-fanout regression
-fixture exercises 1,000 alerts, each referencing the same 500 event IDs.
+The grouping pass now tracks candidate alert pairs with bit masks and evaluates
+each pair only once across all shared event IDs. The original deterministic
+event-reference and timestamp order is preserved. A rejected union can never
+become valid later because component spans are monotonic; subsequent duplicate
+pair attempts are therefore unnecessary. This avoids repeated dense pair
+enumeration while retaining the established merge semantics.
+A maximum-fanout regression fixture exercises 1,000 alerts, each referencing
+the same 500 event IDs.
 
 ## Regression tests
 
