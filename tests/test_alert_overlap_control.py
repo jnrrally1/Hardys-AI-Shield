@@ -151,6 +151,33 @@ class AlertOverlapControlTests(unittest.TestCase):
             aggregate_overlapping_alerts([{"contract_version": "v3", "alert": {}}])
 
 
+
+    def test_pair_processing_preserves_component_merge_order(self):
+        # A rejected merge must not be retried after the same pair is reached
+        # through another event ID. This guards the bounded-span semantics.
+        refs = ["SIM-EVENT-0000", "SIM-EVENT-0001", "SIM-EVENT-0002", "SIM-EVENT-0003"]
+        cases = [
+            envelope("WEB-001", [refs[0], refs[1], refs[3]], 1),
+            envelope("WEB-002", [refs[2]], 5),
+            envelope("WEB-003", [refs[2], refs[3]], 7),
+            envelope("WEB-004", [refs[0], refs[1], refs[2]], 9),
+            envelope("WEB-005", [refs[2], refs[3]], 12),
+        ]
+        result = aggregate_overlapping_alerts(cases, correlation_window_seconds=5)
+        memberships = [
+            [alert["alert"]["detection_timestamp"] for alert in incident["alerts"]]
+            for incident in result["incidents"]
+        ]
+        self.assertEqual(
+            memberships,
+            [
+                ["2026-01-01T00:00:01+00:00"],
+                ["2026-01-01T00:00:05+00:00", "2026-01-01T00:00:09+00:00"],
+                ["2026-01-01T00:00:07+00:00", "2026-01-01T00:00:12+00:00"],
+            ],
+        )
+
+
     def test_maximum_fanout_stress_case_uses_bounded_grouping(self):
         # Exercise the configured maxima together: 1,000 unique alerts, each
         # referencing the same 500 synthetic events. Pairwise comparison for
