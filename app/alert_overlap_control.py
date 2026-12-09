@@ -5,9 +5,10 @@ or replace any versioned event/alert contract. Callers must obtain alerts from
 the existing validated dispatchers and label each batch with its contract.
 """
 from __future__ import annotations
+from bisect import bisect_right
 from collections import defaultdict
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -136,20 +137,36 @@ def aggregate_overlapping_alerts(
         component_start[root] = merged_start
         component_end[root] = merged_end
 
-    event_indexes: dict[str, list[int]] = defaultdict(list)
+    event_masks: dict[str, int] = {}
+    timestamps = [item["timestamp"] for item in unique]
     for index, item in enumerate(unique):
         for event_id in item["event_ids"]:
-            event_indexes[event_id].append(index)
-    for indexes in event_indexes.values():
-        # The indexes are already timestamp-sorted. For a single event ID,
-        # connecting consecutive observations within the window preserves the
-        # connected components of the full pairwise graph: any qualifying
-        # non-adjacent pair has only qualifying adjacent gaps between it.
-        # This avoids repeating O(n^2) comparisons for every shared event ID.
-        for position in range(len(indexes) - 1):
-            left, right = indexes[position], indexes[position + 1]
-            delta = (unique[right]["timestamp"] - unique[left]["timestamp"]).total_seconds()
-            if 0 <= delta <= correlation_window_seconds:
+            event_masks[event_id] = event_masks.get(event_id, 0) | (1 << index)
+
+    # Remember every pair once. A rejected union can never become valid later:
+    # component time spans only stay the same or grow as components merge.
+    # Bit masks let later shared event IDs skip already-attempted pairs without
+    # enumerating the same dense pair sets over and over.
+    seen_rights = [0] * len(unique)
+    for event_mask in event_masks.values():
+        remaining = event_mask
+        while remaining:
+            left_bit = remaining & -remaining
+            left = left_bit.bit_length() - 1
+            remaining ^= left_bit
+
+            upper = bisect_right(
+                timestamps,
+                unique[left]["timestamp"] + timedelta(seconds=correlation_window_seconds),
+                lo=left + 1,
+            )
+            later_window = ((1 << upper) - 1) ^ ((1 << (left + 1)) - 1)
+            candidates = event_mask & later_window & ~seen_rights[left]
+            while candidates:
+                right_bit = candidates & -candidates
+                right = right_bit.bit_length() - 1
+                candidates ^= right_bit
+                seen_rights[left] |= right_bit
                 union(left, right)
 
     components: dict[int, list[dict[str, Any]]] = defaultdict(list)
