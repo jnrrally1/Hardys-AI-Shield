@@ -76,6 +76,14 @@ def _normalise(envelopes: Any) -> list[dict[str, Any]]:
         records.append({"contract_version": contract, "rule_id": rule_id,
                         "event_ids": sorted(refs), "timestamp": timestamp,
                         "alert": payload, "fingerprint": fingerprint})
+    # One synthetic event identifier belongs to exactly one contract family.
+    event_contracts: dict[str, str] = {}
+    for record in records:
+        for event_id in record["event_ids"]:
+            previous_contract = event_contracts.setdefault(event_id, record["contract_version"])
+            if previous_contract != record["contract_version"]:
+                raise AlertOverlapError("An event ID cannot be reused across contract versions")
+
     return records
 
 
@@ -105,15 +113,28 @@ def aggregate_overlapping_alerts(
         raise AlertOverlapError("Unique alert limit exceeded")
 
     parent = list(range(len(unique)))
+    component_start = [item["timestamp"] for item in unique]
+    component_end = [item["timestamp"] for item in unique]
+
     def find(index: int) -> int:
         while parent[index] != index:
             parent[index] = parent[parent[index]]
             index = parent[index]
         return index
+
     def union(left: int, right: int) -> None:
         a, b = find(left), find(right)
-        if a != b:
-            parent[max(a, b)] = min(a, b)
+        if a == b:
+            return
+        root, other = min(a, b), max(a, b)
+        merged_start = min(component_start[a], component_start[b])
+        merged_end = max(component_end[a], component_end[b])
+        # Bound the complete component, not only its pairwise links.
+        if (merged_end - merged_start).total_seconds() > correlation_window_seconds:
+            return
+        parent[other] = root
+        component_start[root] = merged_start
+        component_end[root] = merged_end
 
     event_indexes: dict[str, list[int]] = defaultdict(list)
     for index, item in enumerate(unique):
@@ -166,7 +187,9 @@ def aggregate_overlapping_alerts(
         "incident_count": len(incidents), "incidents": incidents,
         "limitations": [
             "Inputs must already be validated outputs from their own v1-v4 detector dispatchers; this layer does not validate native alert contracts.",
-            "Only shared synthetic event references create links; distinct references are not joined by username, source, or temporal proximity alone.",
+            "An event ID may belong to only one contract version; cross-contract ID reuse is rejected before grouping.",
+            "Only shared synthetic event references within the same contract create links; distinct references are not joined by username, source, or temporal proximity alone.",
+            "Every incident component is bounded by its complete first-to-last timestamp span, not merely by pairwise links.",
             "Incident IDs are deterministic grouping keys, not signatures, provenance, or proof of authenticity.",
             "Duplicate suppression preserves the original alert and duplicate count inside the incident; it does not delete evidence.",
             "All incidents are advisory review records; no blocking, remediation, or live-system action occurs.",
