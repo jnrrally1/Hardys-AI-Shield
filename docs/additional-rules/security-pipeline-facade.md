@@ -8,7 +8,7 @@ Public entry point: run_additional_security_pipeline(events_by_contract, ...)
 1. **Detect:** route each non-empty v1, v2, v3 or v4 batch through detect_additional_rules; v2 requires its existing explicit fictional baseline.
 2. **Deduplicate/overlap:** envelope validated detector alerts with their contract labels and call aggregate_overlapping_alerts. If no detector alerts were emitted, overlap_result is null.
 3. **Correlate:** pass the original event batches to correlate_cross_contract_events, which independently revalidates them. Empty input returns no correlation incidents.
-4. **Triage:** pass all detector alerts to build_additional_triage_rows; detector severity is copied, not recalculated.
+4. **Triage:** flatten the original unique alert payloads retained by the overlap output, then pass those deduplicated alerts to build_additional_triage_rows; exact duplicate observations are counted by overlap and do not create duplicate triage rows.
 
 ## Result
 
