@@ -86,3 +86,16 @@ Tests cover positive v1-v2-v3 sequences for both correlation patterns, negative
 cases, multiple incident types in one batch, v4 contextual evidence, contract
 validation, cross-contract duplicate IDs, invalid time windows, and
 deterministic output.
+
+
+## Corrective incident grouping
+
+The corrective integration branch groups multiple successful logins that
+complete the same selected failed-login episode and lead to the same role
+change/data operation into one CORR-001 incident. It also groups multiple
+qualifying sessions following the same selected password-reset episode and
+preceding the same API-authentication inconsistency into one CORR-002 incident.
+All qualifying success/session event IDs remain in the incident evidence.
+Distinct initiating failure/reset sets, role changes, data operations, or API
+requests remain separately identifiable. Incident IDs are stable grouping keys,
+not proof of provenance or malicious intent.

@@ -159,7 +159,10 @@ def correlate_cross_contract_events(
             key = (event["username"], event["simulated_source_id"], event["owner_username"])
             sensitive_operations.setdefault(key, []).append(event)
 
-    incidents = []
+    # Build one incident per underlying sequence. Later successful logins or
+    # sessions that belong to the same initiating failure/reset episode are
+    # accumulated as evidence instead of producing duplicate incident IDs.
+    corr1_groups: dict[tuple[Any, ...], dict[str, Any]] = {}
     for actor_source, actor_failures in sorted(failures.items()):
         actor, source_id = actor_source
         ordered_failures = sorted(actor_failures, key=lambda e: (e["timestamp"], e["event_id"]))
@@ -181,6 +184,7 @@ def correlate_cross_contract_events(
             if len(prior_failures) < 3:
                 continue
             selected_failures = prior_failures[-3:]
+            failure_ids = tuple(event["event_id"] for event in selected_failures)
             first_time = _time(selected_failures[0])
             if success_time - first_time > timedelta(seconds=correlation_window_seconds):
                 continue
@@ -194,50 +198,73 @@ def correlate_cross_contract_events(
                     operation_time = _time(operation)
                     if not role_time < operation_time <= first_time + timedelta(seconds=correlation_window_seconds):
                         continue
-                    chain_events = selected_failures + [success, role_change, operation]
-                    chain_ids = [event["event_id"] for event in chain_events]
-                    last_time = operation_time
-                    context_ids = _environment_context(
-                        batches["v4"], source_id, first_time, last_time
+                    group_key = (
+                        actor, target, source_id, failure_ids,
+                        role_change["event_id"], operation["event_id"],
                     )
-                    incident_material = "|".join([
-                        "CORR-001", actor, target, source_id, *chain_ids
-                    ])
-                    incident_id = "SIMINC-" + sha256(
-                        incident_material.encode("utf-8")
-                    ).hexdigest()[:20]
-                    incidents.append({
-                        "incident_id": incident_id,
-                        "correlation_rule_id": "CORR-001",
-                        "incident_type": "authentication_privilege_sensitive_data_chain",
-                        "status": "advisory_review",
-                        "actor_username": actor,
-                        "target_username": target,
-                        "simulated_source_id": source_id,
-                        "first_observed_at": selected_failures[0]["timestamp"],
-                        "last_observed_at": operation["timestamp"],
-                        "contributing_contracts": ["v1", "v2", "v3"],
-                        "contributing_event_ids": chain_ids,
-                        "environment_context_event_ids": context_ids,
-                        "stage_summary": [
-                            "three_or_more_failed_logins",
-                            "subsequent_successful_login",
-                            "completed_role_change",
-                            "allowed_sensitive_data_operation",
-                        ],
-                        "interpretation": (
-                            "A synthetic multi-contract sequence warrants review; "
-                            "correlation does not prove compromise, causation, or data exfiltration."
-                        ),
+                    group = corr1_groups.setdefault(group_key, {
+                        "actor": actor, "target": target, "source_id": source_id,
+                        "failures": selected_failures, "successes": {},
+                        "role_change": role_change, "operation": operation,
+                        "first_time": first_time,
                     })
+                    group["successes"][success["event_id"]] = success
+                    # The earliest qualifying role/data pair is sufficient for
+                    # this successful-login chain; continue to collect other
+                    # successful logins for the same pair.
                     break
-                else:
-                    continue
-                break
 
+    for group in corr1_groups.values():
+        actor = group["actor"]
+        target = group["target"]
+        source_id = group["source_id"]
+        selected_failures = group["failures"]
+        success_events = sorted(
+            group["successes"].values(),
+            key=lambda e: (e["timestamp"], e["event_id"]),
+        )
+        role_change = group["role_change"]
+        operation = group["operation"]
+        first_time = group["first_time"]
+        chain_events = selected_failures + success_events + [role_change, operation]
+        chain_ids = [event["event_id"] for event in chain_events]
+        context_ids = _environment_context(
+            batches["v4"], source_id, first_time, _time(operation)
+        )
+        incident_material = "|".join([
+            "CORR-001", actor, target, source_id,
+            *[event["event_id"] for event in selected_failures],
+            role_change["event_id"], operation["event_id"],
+        ])
+        incident_id = "SIMINC-" + sha256(incident_material.encode("utf-8")).hexdigest()[:20]
+        incidents.append({
+            "incident_id": incident_id,
+            "correlation_rule_id": "CORR-001",
+            "incident_type": "authentication_privilege_sensitive_data_chain",
+            "status": "advisory_review",
+            "actor_username": actor,
+            "target_username": target,
+            "simulated_source_id": source_id,
+            "first_observed_at": selected_failures[0]["timestamp"],
+            "last_observed_at": operation["timestamp"],
+            "contributing_contracts": ["v1", "v2", "v3"],
+            "contributing_event_ids": chain_ids,
+            "environment_context_event_ids": context_ids,
+            "stage_summary": [
+                "three_or_more_failed_logins",
+                "subsequent_successful_login",
+                "completed_role_change",
+                "allowed_sensitive_data_operation",
+            ],
+            "interpretation": (
+                "A synthetic multi-contract sequence warrants review; "
+                "correlation does not prove compromise, causation, or data exfiltration."
+            ),
+        })
 
-    # CORR-002: repeated account-recovery requests -> new session ->
-    # API authorization allowed despite missing/invalid authentication.
+    # CORR-002: group multiple qualifying sessions following the same reset
+    # episode and preceding the same API inconsistency into one incident.
+    corr2_groups: dict[tuple[Any, ...], dict[str, Any]] = {}
     for actor_source, reset_events in sorted(password_resets.items()):
         actor, source_id = actor_source
         ordered_resets = sorted(reset_events, key=lambda e: (e["timestamp"], e["event_id"]))
@@ -259,6 +286,7 @@ def correlate_cross_contract_events(
             if len(prior_resets) < 2:
                 continue
             selected_resets = prior_resets[-2:]
+            reset_ids = tuple(event["event_id"] for event in selected_resets)
             first_time = _time(selected_resets[0])
             if session_time - first_time > timedelta(seconds=correlation_window_seconds):
                 continue
@@ -266,42 +294,59 @@ def correlate_cross_contract_events(
                 api_time = _time(api_event)
                 if not session_time < api_time <= first_time + timedelta(seconds=correlation_window_seconds):
                     continue
-                chain_events = selected_resets + [session, api_event]
-                chain_ids = [event["event_id"] for event in chain_events]
-                context_ids = _environment_context(
-                    batches["v4"], source_id, first_time, api_time
-                )
-                incident_material = "|".join([
-                    "CORR-002", actor, source_id, *chain_ids
-                ])
-                incident_id = "SIMINC-" + sha256(
-                    incident_material.encode("utf-8")
-                ).hexdigest()[:20]
-                incidents.append({
-                    "incident_id": incident_id,
-                    "correlation_rule_id": "CORR-002",
-                    "incident_type": "account_recovery_to_api_auth_inconsistency",
-                    "status": "advisory_review",
-                    "actor_username": actor,
-                    "target_username": api_event["target_username"],
-                    "simulated_source_id": source_id,
-                    "first_observed_at": selected_resets[0]["timestamp"],
-                    "last_observed_at": api_event["timestamp"],
-                    "contributing_contracts": ["v1", "v2", "v3"],
-                    "contributing_event_ids": chain_ids,
-                    "environment_context_event_ids": context_ids,
-                    "stage_summary": [
-                        "repeated_password_reset_requests",
-                        "subsequent_session_creation",
-                        "missing_or_invalid_authentication_with_allowed_api_access",
-                    ],
-                    "interpretation": (
-                        "A synthetic account-recovery and API-authentication inconsistency "
-                        "sequence warrants review; correlation does not prove account takeover "
-                        "or successful unauthorized access."
-                    ),
+                group_key = (actor, source_id, reset_ids, api_event["event_id"])
+                group = corr2_groups.setdefault(group_key, {
+                    "actor": actor, "source_id": source_id,
+                    "resets": selected_resets, "sessions": {},
+                    "api_event": api_event, "first_time": first_time,
                 })
-                break
+                group["sessions"][session["event_id"]] = session
+
+    for group in corr2_groups.values():
+        actor = group["actor"]
+        source_id = group["source_id"]
+        selected_resets = group["resets"]
+        session_events = sorted(
+            group["sessions"].values(),
+            key=lambda e: (e["timestamp"], e["event_id"]),
+        )
+        api_event = group["api_event"]
+        first_time = group["first_time"]
+        chain_events = selected_resets + session_events + [api_event]
+        chain_ids = [event["event_id"] for event in chain_events]
+        context_ids = _environment_context(
+            batches["v4"], source_id, first_time, _time(api_event)
+        )
+        incident_material = "|".join([
+            "CORR-002", actor, source_id,
+            *[event["event_id"] for event in selected_resets],
+            api_event["event_id"],
+        ])
+        incident_id = "SIMINC-" + sha256(incident_material.encode("utf-8")).hexdigest()[:20]
+        incidents.append({
+            "incident_id": incident_id,
+            "correlation_rule_id": "CORR-002",
+            "incident_type": "account_recovery_to_api_auth_inconsistency",
+            "status": "advisory_review",
+            "actor_username": actor,
+            "target_username": api_event["target_username"],
+            "simulated_source_id": source_id,
+            "first_observed_at": selected_resets[0]["timestamp"],
+            "last_observed_at": api_event["timestamp"],
+            "contributing_contracts": ["v1", "v2", "v3"],
+            "contributing_event_ids": chain_ids,
+            "environment_context_event_ids": context_ids,
+            "stage_summary": [
+                "repeated_password_reset_requests",
+                "subsequent_session_creation",
+                "missing_or_invalid_authentication_with_allowed_api_access",
+            ],
+            "interpretation": (
+                "A synthetic account-recovery and API-authentication inconsistency "
+                "sequence warrants review; correlation does not prove account takeover "
+                "or successful unauthorized access."
+            ),
+        })
 
     unique = {incident["incident_id"]: incident for incident in incidents}
     return sorted(

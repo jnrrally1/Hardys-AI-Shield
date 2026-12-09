@@ -206,6 +206,26 @@ class CrossContractCorrelationTests(unittest.TestCase):
         with self.assertRaises(CrossContractCorrelationError):
             correlate_cross_contract_events(chain(), auth_failure_window_seconds=3601)
 
+    def test_corr001_groups_multiple_successful_logins_into_one_incident(self):
+        events = chain()
+        events["v1"].append(v1(5, "login_success", second=12))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["correlation_rule_id"], "CORR-001")
+        self.assertEqual(
+            incidents[0]["contributing_event_ids"].count(event_id(4)), 1
+        )
+        self.assertIn(event_id(5), incidents[0]["contributing_event_ids"])
+
+    def test_corr002_groups_multiple_sessions_after_same_resets(self):
+        events = recovery_chain()
+        events["v2"].append(v2_session(number=44, second=22))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["correlation_rule_id"], "CORR-002")
+        self.assertIn(event_id(42), incidents[0]["contributing_event_ids"])
+        self.assertIn(event_id(44), incidents[0]["contributing_event_ids"])
+
     def test_deterministic_output_and_empty_batch_rejected(self):
         first = correlate_cross_contract_events(chain())
         second = correlate_cross_contract_events(chain())
