@@ -1,5 +1,6 @@
 """Tests for synthetic cross-contract correlation."""
 import unittest
+from datetime import datetime, timedelta
 
 from app.cross_contract_correlation import (
     CrossContractCorrelationError,
@@ -11,11 +12,17 @@ def event_id(number):
     return "SIM-" + f"{number:032x}" + "-0001"
 
 
+def timestamp(second):
+    return (datetime(2026, 1, 1, 10, 0, 0) + timedelta(seconds=second)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
 def v1(number, kind, user="fictional_user_01", second=0, source="sim_src_01"):
     return {
         "event_id": event_id(number), "username": user, "event_type": kind,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
+        "timestamp": timestamp(second), "simulated": True,
     }
 
 
@@ -25,8 +32,8 @@ def v2_role_change(number=10, actor="fictional_user_01", target="fictional_user_
         "event_id": event_id(number), "event_version": 2,
         "event_type": "role_changed", "username": target,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "change_ref": "SIMREF-change0001", "actor_username": actor,
+        "timestamp": timestamp(second), "simulated": True,
+        "change_ref": "SIMREF-change" + f"{number:08d}", "actor_username": actor,
         "target_username": target, "role_before": "student", "role_after": "staff",
     }
 
@@ -38,9 +45,9 @@ def v3_export(number=20, actor="fictional_user_01", owner="fictional_user_02",
         "event_type": "data_export_observed", "username": actor,
         "simulated_source_id": source,
         "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "operation_ref": "SIMREF-operation0001",
-        "data_flow_ref": "SIMREF-dataflow0001",
-        "export_ref": "SIMREF-export0001",
+        "operation_ref": "SIMREF-operation" + f"{number:08d}",
+        "data_flow_ref": "SIMREF-flow" + f"{number:08d}",
+        "export_ref": "SIMREF-export" + f"{number:08d}",
         "record_category": "results", "record_count": 25,
         "owner_username": owner, "authorization_decision": decision,
         "export_format": "csv",
@@ -80,8 +87,8 @@ def v3_api(number=43, second=30, user="fictional_user_03", source="sim_src_02",
         "event_type": "api_request_observed", "username": user,
         "simulated_source_id": source,
         "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "request_ref": "SIMREF-request0002", "endpoint_class": "admin_role",
-        "token_ref": "SIMTOKEN-token0001", "target_username": "fictional_user_02",
+        "request_ref": "SIMREF-request" + f"{number:08d}", "endpoint_class": "admin_role",
+        "token_ref": "SIMTOKEN-token" + f"{number:08d}", "target_username": "fictional_user_02",
         "actor_role": "student", "authentication_decision": authentication,
         "authorization_decision": authorization, "rate_limit_decision": "within_limit",
         "parameter_profile": "expected", "response_class": response,
