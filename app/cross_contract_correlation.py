@@ -162,6 +162,7 @@ def correlate_cross_contract_events(
     # Build one incident per underlying sequence. Later successful logins or
     # sessions that belong to the same initiating failure/reset episode are
     # accumulated as evidence instead of producing duplicate incident IDs.
+    incidents: list[dict[str, Any]] = []
     corr1_groups: dict[tuple[Any, ...], dict[str, Any]] = {}
     for actor_source, actor_failures in sorted(failures.items()):
         actor, source_id = actor_source
