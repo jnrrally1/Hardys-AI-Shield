@@ -36,8 +36,12 @@ dispatcher. Event contracts are not combined or coerced.
 - Input ordering does not affect output.
 - Each complete transitive incident component must remain within the
   configured first-to-last timestamp span.
-- For each event ID, consecutive timestamp-sorted observations are sufficient
-  to preserve connected components of the full pairwise overlap graph.
+- For each event ID, candidate alert pairs are enumerated in deterministic
+  timestamp order and processed once globally, even when alerts share several
+  event IDs. Bit masks avoid regenerating dense pair sets for every reference.
+- A rejected component merge cannot become valid later because component spans
+  only stay the same or grow; therefore a previously attempted pair is safe to
+  skip on subsequent shared references.
 - A synthetic event ID may belong to only one contract version. Reuse across
   contract versions is rejected rather than grouped.
 - Similar account/source labels or nearby timestamps do not merge incidents.
