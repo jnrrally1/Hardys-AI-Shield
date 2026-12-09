@@ -1,6 +1,7 @@
 """Stage 7.4 adversarial persistence tests using isolated synthetic stores."""
 
 import hashlib
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -81,7 +82,7 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
                     CONFIGURATION, FICTIONAL_LOGIN_BASELINES_V1,
                 )
 
-        with sqlite3.connect(self.evidence_db) as connection:
+        with closing(sqlite3.connect(self.evidence_db)) as connection, connection:
             for table in (
                 "evidence_config_snapshots",
                 "evidence_baseline_snapshots",
@@ -132,7 +133,7 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
 
     def test_failure_classification_malformed_persisted_json_is_invalid(self):
         evidence_set_id = self._persist_zero_alert_evidence()
-        with sqlite3.connect(self.evidence_db) as connection:
+        with closing(sqlite3.connect(self.evidence_db)) as connection, connection:
             # Simulate privileged file-level tampering: ordinary SQL updates are
             # correctly blocked by the immutability triggers, so remove those
             # guards only inside this disposable adversarial-test database.
@@ -178,7 +179,7 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
                     created_at="2026-01-15T09:01:00Z",
                 )
 
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             for table in (
                 "detection_batches",
                 "security_events",
@@ -214,14 +215,14 @@ class Stage74AdversarialFailureTests(unittest.TestCase):
 
         before = {path: digest(path) for path in (dashboard_v2, batch_v3, evidence_v4)}
 
-        with sqlite3.connect(dashboard_v2) as connection:
+        with closing(sqlite3.connect(dashboard_v2)) as connection, connection:
             version = connection.execute(
                 "SELECT schema_version FROM dashboard_metadata WHERE singleton=1"
             ).fetchone()[0]
             self.assertEqual(version, 2)
-        with sqlite3.connect(batch_v3) as connection:
+        with closing(sqlite3.connect(batch_v3)) as connection, connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 3)
-        with sqlite3.connect(evidence_v4) as connection:
+        with closing(sqlite3.connect(evidence_v4)) as connection, connection:
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 4)
 
         legacy = inspect_legacy_batch_history(dashboard_v2)
