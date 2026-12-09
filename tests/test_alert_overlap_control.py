@@ -1,5 +1,6 @@
 """Synthetic tests for deterministic alert overlap and duplicate control."""
 import unittest
+from datetime import datetime, timedelta, timezone
 from app.alert_overlap_control import AlertOverlapError, aggregate_overlapping_alerts
 
 
@@ -149,6 +150,30 @@ class AlertOverlapControlTests(unittest.TestCase):
         with self.assertRaises(AlertOverlapError):
             aggregate_overlapping_alerts([{"contract_version": "v3", "alert": {}}])
 
+
+    def test_maximum_fanout_stress_case_uses_bounded_grouping(self):
+        # Exercise the configured maxima together: 1,000 unique alerts, each
+        # referencing the same 500 synthetic events. Pairwise comparison for
+        # every event would repeat hundreds of millions of comparisons.
+        event_ids = [f"SIM-FANOUT-{index:04d}" for index in range(500)]
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        alerts = [
+            {
+                "contract_version": "v3",
+                "alert": {
+                    "rule_id": "WEB-001",
+                    "related_event_ids": event_ids,
+                    "detection_timestamp": (start + timedelta(seconds=index)).isoformat(),
+                    "message": "synthetic maximum-fanout fixture",
+                },
+            }
+            for index in range(1_000)
+        ]
+        result = aggregate_overlapping_alerts(alerts, correlation_window_seconds=3_600)
+        self.assertEqual(result["input_alert_count"], 1_000)
+        self.assertEqual(result["unique_alert_count"], 1_000)
+        self.assertEqual(result["incident_count"], 1)
+        self.assertEqual(result["incidents"][0]["alert_count"], 1_000)
 
 if __name__ == "__main__":
     unittest.main()
