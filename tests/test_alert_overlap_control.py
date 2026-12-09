@@ -44,13 +44,46 @@ class AlertOverlapControlTests(unittest.TestCase):
         self.assertEqual(result["incident_count"], 1)
         self.assertEqual(result["incidents"][0]["alert_count"], 3)
 
-    def test_cross_contract_overlap_preserves_contract_labels(self):
+    def test_total_incident_span_is_bounded_across_transitive_links(self):
         result = aggregate_overlapping_alerts([
-            envelope("AUTH-004", ["SIM-EVENT-0007"], 10, "v1"),
-            envelope("WEB-001", ["SIM-EVENT-0007"], 11, "v3"),
-            envelope("INFRA-001", ["SIM-EVENT-0007"], 12, "v4")])
+            envelope("WEB-001", ["SIM-EVENT-SPAN"], 1),
+            envelope("WEB-002", ["SIM-EVENT-SPAN"], 4),
+            envelope("WEB-003", ["SIM-EVENT-SPAN"], 7),
+        ], correlation_window_seconds=5)
+        self.assertEqual(result["incident_count"], 2)
+        spans = [
+            (item["last_seen"], item["first_seen"])
+            for item in result["incidents"]
+        ]
+        for last_seen, first_seen in spans:
+            from datetime import datetime
+            end = datetime.fromisoformat(last_seen)
+            start = datetime.fromisoformat(first_seen)
+            self.assertLessEqual((end - start).total_seconds(), 5)
+
+    def test_total_incident_span_accepts_exact_window_boundary(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-BOUND"], 1),
+            envelope("WEB-002", ["SIM-EVENT-BOUND"], 3),
+            envelope("WEB-003", ["SIM-EVENT-BOUND"], 6),
+        ], correlation_window_seconds=5)
         self.assertEqual(result["incident_count"], 1)
-        self.assertEqual(result["incidents"][0]["contract_versions"], ["v1", "v3", "v4"])
+        self.assertEqual(result["incidents"][0]["first_seen"], "2026-01-01T00:00:01+00:00")
+        self.assertEqual(result["incidents"][0]["last_seen"], "2026-01-01T00:00:06+00:00")
+
+    def test_same_event_id_can_link_alerts_within_one_contract(self):
+        result = aggregate_overlapping_alerts([
+            envelope("WEB-001", ["SIM-EVENT-INTRA"], 1, "v3"),
+            envelope("WEB-002", ["SIM-EVENT-INTRA"], 2, "v3"),
+        ])
+        self.assertEqual(result["incident_count"], 1)
+
+    def test_rejects_event_id_collision_across_contracts(self):
+        with self.assertRaises(AlertOverlapError):
+            aggregate_overlapping_alerts([
+                envelope("AUTH-004", ["SIM-EVENT-0007"], 10, "v1"),
+                envelope("WEB-001", ["SIM-EVENT-0007"], 11, "v3"),
+            ])
 
     def test_outside_window_does_not_link_even_with_same_event_reference(self):
         result = aggregate_overlapping_alerts([
