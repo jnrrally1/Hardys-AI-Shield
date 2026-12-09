@@ -69,7 +69,7 @@ def v2_session(number=42, second=20, user="fictional_user_03", source="sim_src_0
         "event_type": "session_created", "username": user,
         "simulated_source_id": source,
         "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "session_ref": "SIMSESSION-session0001",
+        "session_ref": "SIMSESSION-session" + f"{number:04d}",
     }
 
 
