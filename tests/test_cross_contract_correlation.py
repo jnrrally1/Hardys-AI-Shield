@@ -263,6 +263,8 @@ class CrossContractCorrelationTests(unittest.TestCase):
         }
         self.assertEqual(len(correlate_cross_contract_events(events)), 1)
         events["v1"][3] = v1(4, "login_success", second=601)
+        events["v2"] = [v2_role_change(second=602)]
+        events["v3"] = [v3_export(second=603)]
         self.assertEqual(correlate_cross_contract_events(events), [])
 
     def test_corr001_correlation_window_includes_exact_terminal_boundary(self):
@@ -280,6 +282,7 @@ class CrossContractCorrelationTests(unittest.TestCase):
                   "v2": [v2_session(second=600)], "v3": [v3_api(second=601)], "v4": []}
         self.assertEqual(len(correlate_cross_contract_events(events)), 1)
         events["v2"] = [v2_session(second=601)]
+        events["v3"] = [v3_api(second=602)]
         self.assertEqual(correlate_cross_contract_events(events), [])
 
     def test_corr002_correlation_window_includes_exact_terminal_boundary(self):
