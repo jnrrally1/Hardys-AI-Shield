@@ -8,6 +8,7 @@ from app.additional_security_pipeline import (
     AdditionalSecurityPipelineError, PIPELINE_STAGE_ORDER, run_additional_security_pipeline,
 )
 from app.additional_evaluation import build_additional_scenarios
+from app.additional_rules_integration import detect_additional_rules
 from app.priority2_complete_synthetic_scenarios import build_priority2_complete_scenarios
 from app.priority3_synthetic_scenarios import build_priority3_scenarios
 
@@ -78,6 +79,17 @@ class AdditionalSecurityPipelineTests(unittest.TestCase):
                 self.assertEqual(result["stage_order"], list(PIPELINE_STAGE_ORDER))
                 self.assertGreater(result["counts"]["detected_alerts"], 0)
                 self.assertEqual({row["contract_version"] for row in result["triage_rows"]}, {version})
+
+    def test_triage_consumes_unique_alerts_after_overlap_deduplication(self):
+        events, _ = _fixtures()["v1"]
+        alert = detect_additional_rules("v1", events)[0]
+        with patch("app.additional_security_pipeline.detect_additional_rules",
+                   return_value=[alert, alert]):
+            result = run_additional_security_pipeline({"v1": events})
+        self.assertEqual(result["counts"]["detected_alerts"], 2)
+        self.assertEqual(result["overlap_result"]["duplicate_observations_suppressed"], 1)
+        self.assertEqual(len(result["deduplicated_alerts"]), 1)
+        self.assertEqual(result["counts"]["triage_rows"], 1)
 
     def test_pipeline_correlates_a_complete_cross_contract_chain(self):
         v2_baseline = next(item["baseline"] for item in build_additional_scenarios()
