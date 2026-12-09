@@ -141,14 +141,16 @@ def aggregate_overlapping_alerts(
         for event_id in item["event_ids"]:
             event_indexes[event_id].append(index)
     for indexes in event_indexes.values():
-        for position, left in enumerate(indexes):
-            left_time = unique[left]["timestamp"]
-            for right in indexes[position + 1:]:
-                delta = (unique[right]["timestamp"] - left_time).total_seconds()
-                if delta > correlation_window_seconds:
-                    break
-                if delta >= 0:
-                    union(left, right)
+        # The indexes are already timestamp-sorted. For a single event ID,
+        # connecting consecutive observations within the window preserves the
+        # connected components of the full pairwise graph: any qualifying
+        # non-adjacent pair has only qualifying adjacent gaps between it.
+        # This avoids repeating O(n^2) comparisons for every shared event ID.
+        for position in range(len(indexes) - 1):
+            left, right = indexes[position], indexes[position + 1]
+            delta = (unique[right]["timestamp"] - unique[left]["timestamp"]).total_seconds()
+            if 0 <= delta <= correlation_window_seconds:
+                union(left, right)
 
     components: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for index, item in enumerate(unique):
