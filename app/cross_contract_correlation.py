@@ -177,7 +177,7 @@ def correlate_cross_contract_events(
             ]
             if len(prior_failures) < 3:
                 continue
-            selected_failures = prior_failures[-3:]
+            selected_failures = prior_failures
             first_failure = selected_failures[0]
             first_time = _time(first_failure)
             if success_time - first_time > timedelta(seconds=correlation_window_seconds):
@@ -237,7 +237,7 @@ def correlate_cross_contract_events(
             ]
             if len(prior_resets) < 2:
                 continue
-            selected_resets = prior_resets[-2:]
+            selected_resets = prior_resets
             first_reset = selected_resets[0]
             first_time = _time(first_reset)
             if session_time - first_time > timedelta(seconds=correlation_window_seconds):
