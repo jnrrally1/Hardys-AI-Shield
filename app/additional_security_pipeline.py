@@ -87,13 +87,21 @@ def run_additional_security_pipeline(
             if has_events else []
         )
 
-        # Stage 4: build display-safe rows without changing detector severity.
+        # Keep original detector outputs, but triage only the unique alert payloads
+        # retained by the overlap stage.
         all_alerts = [
             alert
             for version in SUPPORTED_CONTRACTS
             for alert in alerts_by_contract.get(version, [])
         ]
-        triage_rows = build_additional_triage_rows(all_alerts)
+        deduplicated_alerts = [
+            entry["alert"]
+            for incident in (overlap_result["incidents"] if overlap_result else [])
+            for entry in incident["alerts"]
+        ]
+
+        # Stage 4: build display-safe rows from deduplicated alerts only.
+        triage_rows = build_additional_triage_rows(deduplicated_alerts)
     except (AdditionalRuleIntegrationError, AlertOverlapError,
             CrossContractCorrelationError, AdditionalAlertTriageError,
             TypeError, ValueError) as error:
@@ -106,6 +114,7 @@ def run_additional_security_pipeline(
         "advisory_only": True,
         "alerts_by_contract": alerts_by_contract,
         "alerts": all_alerts,
+        "deduplicated_alerts": deduplicated_alerts,
         "overlap_result": overlap_result,
         "correlated_incidents": correlated_incidents,
         "triage_rows": triage_rows,
