@@ -1,6 +1,7 @@
 """Exercise every additional-rule preview without writing a SQLite database."""
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,24 @@ ROOT = Path(__file__).resolve().parents[1]
 DASHBOARD = ROOT / "dashboard.py"
 DEFAULT_DATABASE = ROOT / "data" / "shield.db"
 
+
+def guarded_sqlite_connect(database, *args, **kwargs):
+    """Reject any attempt by the dashboard preview to open the repository DB."""
+    raw_path = str(database)
+    if raw_path.startswith("file:"):
+        raw_path = raw_path[5:].split("?", 1)[0]
+    try:
+        requested_path = Path(raw_path).expanduser().resolve()
+        default_path = DEFAULT_DATABASE.resolve()
+    except (OSError, RuntimeError, ValueError):
+        requested_path = None
+        default_path = DEFAULT_DATABASE.resolve()
+    if requested_path == default_path:
+        raise AssertionError("Dashboard preview must never open the default database")
+    return _REAL_SQLITE_CONNECT(database, *args, **kwargs)
+
+
+_REAL_SQLITE_CONNECT = sqlite3.connect
 
 def preview_fixtures():
     """Build one positive, fully synthetic preview batch for each contract."""
@@ -37,7 +56,6 @@ def preview_fixtures():
 
 class DashboardAdditionalPreviewReadOnlyTests(unittest.TestCase):
     def test_v1_to_v4_preview_paths_do_not_write_any_sqlite_files(self):
-        default_before = DEFAULT_DATABASE.read_bytes() if DEFAULT_DATABASE.is_file() else None
         for contract, events, baseline in preview_fixtures():
             with self.subTest(contract=contract), tempfile.TemporaryDirectory(prefix="shield-preview-") as folder:
                 database_path = Path(folder) / "dashboard-preview-test.db"
@@ -47,7 +65,9 @@ class DashboardAdditionalPreviewReadOnlyTests(unittest.TestCase):
                 before_marker = marker_path.read_bytes()
                 sidecars = [Path(f"{database_path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
                 environment = {"UG_IENABLER_SHIELD_DATABASE": str(database_path)}
-                with patch.dict(os.environ, environment):
+                with patch.dict(os.environ, environment), patch(
+                    "sqlite3.connect", side_effect=guarded_sqlite_connect
+                ):
                     app = AppTest.from_file(str(DASHBOARD)).run()
                     self.assertEqual(len(app.exception), 0)
                     app.selectbox(key="additional_preview_contract").set_value(contract)
@@ -65,8 +85,6 @@ class DashboardAdditionalPreviewReadOnlyTests(unittest.TestCase):
                 self.assertEqual(database_path.read_bytes(), before_database)
                 self.assertEqual(marker_path.read_bytes(), before_marker)
                 self.assertFalse(any(path.exists() for path in sidecars))
-        default_after = DEFAULT_DATABASE.read_bytes() if DEFAULT_DATABASE.is_file() else None
-        self.assertEqual(default_after, default_before)
 
 
 if __name__ == "__main__":
