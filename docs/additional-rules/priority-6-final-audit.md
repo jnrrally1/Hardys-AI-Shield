@@ -22,11 +22,10 @@ or dashboard contracts.
 - A synthetic event ID reused across different contract versions is rejected.
   This is deliberate contract isolation; cross-contract grouping by a reused
   ID is not supported.
-- Grouping is deterministic and input-order independent. For each event ID,
-  connecting consecutive timestamp-sorted observations is sufficient to
-  preserve the connected components of the full pairwise overlap graph.
-- The grouping pass uses adjacent links rather than repeating all pairwise
-  comparisons for every shared event reference. A maximum-fanout regression
+- Grouping is deterministic and input-order independent. Candidate pairs are
+  processed in deterministic timestamp/event-reference order and evaluated
+  once globally, even when two alerts share multiple references.
+- Bit masks bound repeated candidate generation; the maximum-fanout regression
   test exercises 1,000 unique alerts with 500 shared references each.
 - Input, unique-alert, event-reference, timestamp, contract, rule-ID, and
   correlation-window limits are validated.
