@@ -159,18 +159,15 @@ def correlate_cross_contract_events(
             key = (event["username"], event["simulated_source_id"], event["owner_username"])
             sensitive_operations.setdefault(key, []).append(event)
 
-    incidents = []
+    # Deduplicate alternative successful-login paths for the same initiating
+    # episode and same downstream role-change/data-operation pair. Distinct
+    # downstream actions remain separate incidents.
+    corr1_best: dict[tuple[str, str, str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
     for actor_source, actor_failures in sorted(failures.items()):
         actor, source_id = actor_source
         ordered_failures = sorted(actor_failures, key=lambda e: (e["timestamp"], e["event_id"]))
-        actor_successes = sorted(
-            successes.get(actor_source, []),
-            key=lambda e: (e["timestamp"], e["event_id"]),
-        )
-        actor_role_changes = sorted(
-            role_changes.get(actor_source, []),
-            key=lambda e: (e["timestamp"], e["event_id"]),
-        )
+        actor_successes = sorted(successes.get(actor_source, []), key=lambda e: (e["timestamp"], e["event_id"]))
+        actor_role_changes = sorted(role_changes.get(actor_source, []), key=lambda e: (e["timestamp"], e["event_id"]))
         for success in actor_successes:
             success_time = _time(success)
             prior_failures = [
@@ -180,8 +177,9 @@ def correlate_cross_contract_events(
             ]
             if len(prior_failures) < 3:
                 continue
-            selected_failures = prior_failures[-3:]
-            first_time = _time(selected_failures[0])
+            selected_failures = prior_failures
+            first_failure = selected_failures[0]
+            first_time = _time(first_failure)
             if success_time - first_time > timedelta(seconds=correlation_window_seconds):
                 continue
             for role_change in actor_role_changes:
@@ -189,66 +187,53 @@ def correlate_cross_contract_events(
                 if not success_time < role_time <= success_time + timedelta(seconds=correlation_window_seconds):
                     continue
                 target = role_change["target_username"]
-                operations = sensitive_operations.get((actor, source_id, target), [])
-                for operation in sorted(operations, key=lambda e: (e["timestamp"], e["event_id"])):
+                operations = sorted(sensitive_operations.get((actor, source_id, target), []),
+                                    key=lambda e: (e["timestamp"], e["event_id"]))
+                for operation in operations:
                     operation_time = _time(operation)
                     if not role_time < operation_time <= first_time + timedelta(seconds=correlation_window_seconds):
                         continue
                     chain_events = selected_failures + [success, role_change, operation]
                     chain_ids = [event["event_id"] for event in chain_events]
-                    last_time = operation_time
-                    context_ids = _environment_context(
-                        batches["v4"], source_id, first_time, last_time
+                    group_key = (
+                        actor, source_id, first_failure["event_id"],
+                        role_change["event_id"], operation["event_id"],
                     )
-                    incident_material = "|".join([
-                        "CORR-001", actor, target, source_id, *chain_ids
-                    ])
-                    incident_id = "SIMINC-" + sha256(
-                        incident_material.encode("utf-8")
-                    ).hexdigest()[:20]
-                    incidents.append({
-                        "incident_id": incident_id,
-                        "correlation_rule_id": "CORR-001",
-                        "incident_type": "authentication_privilege_sensitive_data_chain",
-                        "status": "advisory_review",
-                        "actor_username": actor,
-                        "target_username": target,
-                        "simulated_source_id": source_id,
-                        "first_observed_at": selected_failures[0]["timestamp"],
-                        "last_observed_at": operation["timestamp"],
-                        "contributing_contracts": ["v1", "v2", "v3"],
-                        "contributing_event_ids": chain_ids,
-                        "environment_context_event_ids": context_ids,
-                        "stage_summary": [
-                            "three_or_more_failed_logins",
-                            "subsequent_successful_login",
-                            "completed_role_change",
-                            "allowed_sensitive_data_operation",
-                        ],
-                        "interpretation": (
-                            "A synthetic multi-contract sequence warrants review; "
-                            "correlation does not prove compromise, causation, or data exfiltration."
-                        ),
-                    })
-                    break
-                else:
-                    continue
-                break
+                    candidate_order = (success_time, operation_time, role_time, tuple(chain_ids))
+                    if group_key not in corr1_best or candidate_order < corr1_best[group_key][0]:
+                        context_ids = _environment_context(batches["v4"], source_id, first_time, operation_time)
+                        incident_id = "SIMINC-" + sha256("|".join([
+                            "CORR-001", actor, source_id, first_failure["event_id"],
+                            role_change["event_id"], operation["event_id"],
+                        ]).encode("utf-8")).hexdigest()[:20]
+                        corr1_best[group_key] = (candidate_order, {
+                            "incident_id": incident_id,
+                            "correlation_rule_id": "CORR-001",
+                            "incident_type": "authentication_privilege_sensitive_data_chain",
+                            "status": "advisory_review",
+                            "actor_username": actor,
+                            "target_username": target,
+                            "simulated_source_id": source_id,
+                            "first_observed_at": first_failure["timestamp"],
+                            "last_observed_at": operation["timestamp"],
+                            "contributing_contracts": ["v1", "v2", "v3"],
+                            "contributing_event_ids": chain_ids,
+                            "environment_context_event_ids": context_ids,
+                            "stage_summary": ["three_or_more_failed_logins", "subsequent_successful_login",
+                                              "completed_role_change", "allowed_sensitive_data_operation"],
+                            "interpretation": ("A synthetic multi-contract sequence warrants review; "
+                                               "correlation does not prove compromise, causation, or data exfiltration."),
+                        })
 
 
-    # CORR-002: repeated account-recovery requests -> new session ->
-    # API authorization allowed despite missing/invalid authentication.
+    # For each initiating reset episode and distinct API request, retain the
+    # earliest qualifying session. Separate API requests remain identifiable.
+    corr2_best: dict[tuple[str, str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
     for actor_source, reset_events in sorted(password_resets.items()):
         actor, source_id = actor_source
         ordered_resets = sorted(reset_events, key=lambda e: (e["timestamp"], e["event_id"]))
-        actor_sessions = sorted(
-            sessions.get(actor_source, []),
-            key=lambda e: (e["timestamp"], e["event_id"]),
-        )
-        api_events = sorted(
-            api_auth_inconsistencies.get(actor_source, []),
-            key=lambda e: (e["timestamp"], e["event_id"]),
-        )
+        actor_sessions = sorted(sessions.get(actor_source, []), key=lambda e: (e["timestamp"], e["event_id"]))
+        api_events = sorted(api_auth_inconsistencies.get(actor_source, []), key=lambda e: (e["timestamp"], e["event_id"]))
         for session in actor_sessions:
             session_time = _time(session)
             prior_resets = [
@@ -258,8 +243,9 @@ def correlate_cross_contract_events(
             ]
             if len(prior_resets) < 2:
                 continue
-            selected_resets = prior_resets[-2:]
-            first_time = _time(selected_resets[0])
+            selected_resets = prior_resets
+            first_reset = selected_resets[0]
+            first_time = _time(first_reset)
             if session_time - first_time > timedelta(seconds=correlation_window_seconds):
                 continue
             for api_event in api_events:
@@ -268,41 +254,38 @@ def correlate_cross_contract_events(
                     continue
                 chain_events = selected_resets + [session, api_event]
                 chain_ids = [event["event_id"] for event in chain_events]
-                context_ids = _environment_context(
-                    batches["v4"], source_id, first_time, api_time
+                group_key = (
+                    actor, source_id, first_reset["event_id"], api_event["event_id"]
                 )
-                incident_material = "|".join([
-                    "CORR-002", actor, source_id, *chain_ids
-                ])
-                incident_id = "SIMINC-" + sha256(
-                    incident_material.encode("utf-8")
-                ).hexdigest()[:20]
-                incidents.append({
-                    "incident_id": incident_id,
-                    "correlation_rule_id": "CORR-002",
-                    "incident_type": "account_recovery_to_api_auth_inconsistency",
-                    "status": "advisory_review",
-                    "actor_username": actor,
-                    "target_username": api_event["target_username"],
-                    "simulated_source_id": source_id,
-                    "first_observed_at": selected_resets[0]["timestamp"],
-                    "last_observed_at": api_event["timestamp"],
-                    "contributing_contracts": ["v1", "v2", "v3"],
-                    "contributing_event_ids": chain_ids,
-                    "environment_context_event_ids": context_ids,
-                    "stage_summary": [
-                        "repeated_password_reset_requests",
-                        "subsequent_session_creation",
-                        "missing_or_invalid_authentication_with_allowed_api_access",
-                    ],
-                    "interpretation": (
-                        "A synthetic account-recovery and API-authentication inconsistency "
-                        "sequence warrants review; correlation does not prove account takeover "
-                        "or successful unauthorized access."
-                    ),
-                })
-                break
+                candidate_order = (session_time, api_time, tuple(chain_ids))
+                if group_key not in corr2_best or candidate_order < corr2_best[group_key][0]:
+                    context_ids = _environment_context(batches["v4"], source_id, first_time, api_time)
+                    incident_id = "SIMINC-" + sha256("|".join([
+                        "CORR-002", actor, source_id, first_reset["event_id"],
+                        api_event["event_id"],
+                    ]).encode("utf-8")).hexdigest()[:20]
+                    corr2_best[group_key] = (candidate_order, {
+                        "incident_id": incident_id,
+                        "correlation_rule_id": "CORR-002",
+                        "incident_type": "account_recovery_to_api_auth_inconsistency",
+                        "status": "advisory_review",
+                        "actor_username": actor,
+                        "target_username": api_event["target_username"],
+                        "simulated_source_id": source_id,
+                        "first_observed_at": first_reset["timestamp"],
+                        "last_observed_at": api_event["timestamp"],
+                        "contributing_contracts": ["v1", "v2", "v3"],
+                        "contributing_event_ids": chain_ids,
+                        "environment_context_event_ids": context_ids,
+                        "stage_summary": ["repeated_password_reset_requests", "subsequent_session_creation",
+                                          "missing_or_invalid_authentication_with_allowed_api_access"],
+                        "interpretation": ("A synthetic account-recovery and API-authentication inconsistency "
+                                           "sequence warrants review; correlation does not prove account takeover "
+                                           "or successful unauthorized access."),
+                    })
 
+
+    incidents = [item[1] for item in corr1_best.values()] + [item[1] for item in corr2_best.values()]
     unique = {incident["incident_id"]: incident for incident in incidents}
     return sorted(
         unique.values(),

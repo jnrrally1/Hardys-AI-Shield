@@ -1,5 +1,6 @@
 """Tests for synthetic cross-contract correlation."""
 import unittest
+from datetime import datetime, timedelta
 
 from app.cross_contract_correlation import (
     CrossContractCorrelationError,
@@ -11,11 +12,17 @@ def event_id(number):
     return "SIM-" + f"{number:032x}" + "-0001"
 
 
+def timestamp(second):
+    return (datetime(2026, 1, 1, 10, 0, 0) + timedelta(seconds=second)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
 def v1(number, kind, user="fictional_user_01", second=0, source="sim_src_01"):
     return {
         "event_id": event_id(number), "username": user, "event_type": kind,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
+        "timestamp": timestamp(second), "simulated": True,
     }
 
 
@@ -25,8 +32,8 @@ def v2_role_change(number=10, actor="fictional_user_01", target="fictional_user_
         "event_id": event_id(number), "event_version": 2,
         "event_type": "role_changed", "username": target,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "change_ref": "SIMREF-change0001", "actor_username": actor,
+        "timestamp": timestamp(second), "simulated": True,
+        "change_ref": "SIMREF-change" + f"{number:08d}", "actor_username": actor,
         "target_username": target, "role_before": "student", "role_after": "staff",
     }
 
@@ -37,10 +44,10 @@ def v3_export(number=20, actor="fictional_user_01", owner="fictional_user_02",
         "event_id": event_id(number), "event_version": 3,
         "event_type": "data_export_observed", "username": actor,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "operation_ref": "SIMREF-operation0001",
-        "data_flow_ref": "SIMREF-dataflow0001",
-        "export_ref": "SIMREF-export0001",
+        "timestamp": timestamp(second), "simulated": True,
+        "operation_ref": "SIMREF-operation" + f"{number:08d}",
+        "data_flow_ref": "SIMREF-flow" + f"{number:08d}",
+        "export_ref": "SIMREF-export" + f"{number:08d}",
         "record_category": "results", "record_count": 25,
         "owner_username": owner, "authorization_decision": decision,
         "export_format": "csv",
@@ -52,7 +59,7 @@ def v4_health(number=30, second=31, source="sim_src_01"):
         "event_id": event_id(number), "event_version": 4,
         "event_type": "service_health_observed",
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
+        "timestamp": timestamp(second), "simulated": True,
         "service_ref": "SIMSERVICE-service001",
         "health_state": "unhealthy", "failure_code": "probe_failed",
     }
@@ -68,8 +75,8 @@ def v2_session(number=42, second=20, user="fictional_user_03", source="sim_src_0
         "event_id": event_id(number), "event_version": 2,
         "event_type": "session_created", "username": user,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "session_ref": "SIMSESSION-session0001",
+        "timestamp": timestamp(second), "simulated": True,
+        "session_ref": "SIMSESSION-session" + f"{number:04d}",
     }
 
 
@@ -79,9 +86,9 @@ def v3_api(number=43, second=30, user="fictional_user_03", source="sim_src_02",
         "event_id": event_id(number), "event_version": 3,
         "event_type": "api_request_observed", "username": user,
         "simulated_source_id": source,
-        "timestamp": f"2026-01-01T10:00:{second:02d}Z", "simulated": True,
-        "request_ref": "SIMREF-request0002", "endpoint_class": "admin_role",
-        "token_ref": "SIMTOKEN-token0001", "target_username": "fictional_user_02",
+        "timestamp": timestamp(second), "simulated": True,
+        "request_ref": "SIMREF-request" + f"{number:08d}", "endpoint_class": "admin_role",
+        "token_ref": "SIMTOKEN-token" + f"{number:08d}", "target_username": "fictional_user_02",
         "actor_role": "student", "authentication_decision": authentication,
         "authorization_decision": authorization, "rate_limit_decision": "within_limit",
         "parameter_profile": "expected", "response_class": response,
@@ -205,6 +212,127 @@ class CrossContractCorrelationTests(unittest.TestCase):
             correlate_cross_contract_events(chain(), correlation_window_seconds=True)
         with self.assertRaises(CrossContractCorrelationError):
             correlate_cross_contract_events(chain(), auth_failure_window_seconds=3601)
+
+    def test_corr001_groups_multiple_successful_logins_into_one_incident(self):
+        events = chain()
+        events["v1"].append(v1(5, "login_success", second=12))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["correlation_rule_id"], "CORR-001")
+        self.assertEqual(
+            incidents[0]["contributing_event_ids"].count(event_id(4)), 1
+        )
+        self.assertNotIn(event_id(5), incidents[0]["contributing_event_ids"])
+        self.assertEqual(incidents[0]["contributing_event_ids"][-3:], [
+            event_id(4), event_id(10), event_id(20)
+        ])
+
+    def test_corr002_groups_multiple_sessions_after_same_resets(self):
+        events = recovery_chain()
+        events["v2"].append(v2_session(number=44, second=22))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["correlation_rule_id"], "CORR-002")
+        self.assertIn(event_id(42), incidents[0]["contributing_event_ids"])
+        self.assertNotIn(event_id(44), incidents[0]["contributing_event_ids"])
+
+    def test_corr001_deduplicates_successes_but_preserves_distinct_downstream_actions(self):
+        events = chain()
+        events["v1"].append(v1(5, "login_success", second=12))
+        events["v1"].append(v1(6, "login_failed", second=4))
+        events["v2"].append(v2_role_change(number=11, second=11))
+        events["v3"].append(v3_export(number=21, second=12))
+        events["v3"].append(v3_export(number=22, second=31))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 5)
+        by_pair = {
+            (item["contributing_event_ids"][-2], item["contributing_event_ids"][-1]): item
+            for item in incidents
+        }
+        self.assertEqual(set(by_pair), {
+            (event_id(11), event_id(20)),
+            (event_id(11), event_id(21)),
+            (event_id(11), event_id(22)),
+            (event_id(10), event_id(20)),
+            (event_id(10), event_id(22)),
+        })
+        expected_prefix = [event_id(1), event_id(2), event_id(3), event_id(6), event_id(4)]
+        for (role_id, operation_id), incident in by_pair.items():
+            self.assertEqual(
+                incident["contributing_event_ids"],
+                expected_prefix + [role_id, operation_id],
+            )
+        # The later successful login (event 5) must not create duplicate
+        # incidents for downstream action pairs it can also qualify for.
+        self.assertNotIn(event_id(5), {
+            contributing_id for incident in incidents
+            for contributing_id in incident["contributing_event_ids"]
+        })
+        self.assertNotIn(event_id(5), {
+            event_id for incident in incidents
+            for event_id in incident["contributing_event_ids"]
+        })
+
+    def test_corr002_deduplicates_sessions_for_same_api_request(self):
+        events = recovery_chain()
+        events["v1"].append(v1_reset(44, 3))
+        events["v2"].append(v2_session(number=45, second=22))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 1)
+        self.assertEqual(incidents[0]["contributing_event_ids"], [
+            event_id(40), event_id(41), event_id(44), event_id(42), event_id(43),
+        ])
+
+    def test_corr002_preserves_distinct_api_requests_for_same_reset_episode(self):
+        events = recovery_chain()
+        events["v3"].append(v3_api(number=46, second=31))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 2)
+        self.assertEqual(
+            {item["contributing_event_ids"][-1] for item in incidents},
+            {event_id(43), event_id(46)},
+        )
+        self.assertTrue(all(
+            item["contributing_event_ids"][-2] == event_id(42)
+            for item in incidents
+        ))
+
+    def test_corr001_auth_failure_window_includes_exact_boundary_only(self):
+        events = {
+            "v1": [v1(1, "login_failed", second=0), v1(2, "login_failed", second=1),
+                   v1(3, "login_failed", second=2), v1(4, "login_success", second=600)],
+            "v2": [v2_role_change(second=601)], "v3": [v3_export(second=602)], "v4": [],
+        }
+        self.assertEqual(len(correlate_cross_contract_events(events)), 1)
+        events["v1"][3] = v1(4, "login_success", second=601)
+        events["v2"] = [v2_role_change(second=602)]
+        events["v3"] = [v3_export(second=603)]
+        self.assertEqual(correlate_cross_contract_events(events), [])
+
+    def test_corr001_correlation_window_includes_exact_terminal_boundary(self):
+        events = {
+            "v1": [v1(1, "login_failed", second=0), v1(2, "login_failed", second=1),
+                   v1(3, "login_failed", second=2), v1(4, "login_success", second=10)],
+            "v2": [v2_role_change(second=899)], "v3": [v3_export(second=900)], "v4": [],
+        }
+        self.assertEqual(len(correlate_cross_contract_events(events)), 1)
+        events["v3"] = [v3_export(second=901)]
+        self.assertEqual(correlate_cross_contract_events(events), [])
+
+    def test_corr002_reset_window_includes_exact_boundary_only(self):
+        events = {"v1": [v1_reset(40, 0), v1_reset(41, 1)],
+                  "v2": [v2_session(second=600)], "v3": [v3_api(second=601)], "v4": []}
+        self.assertEqual(len(correlate_cross_contract_events(events)), 1)
+        events["v2"] = [v2_session(second=601)]
+        events["v3"] = [v3_api(second=602)]
+        self.assertEqual(correlate_cross_contract_events(events), [])
+
+    def test_corr002_correlation_window_includes_exact_terminal_boundary(self):
+        events = {"v1": [v1_reset(40, 0), v1_reset(41, 1)],
+                  "v2": [v2_session(second=899)], "v3": [v3_api(second=900)], "v4": []}
+        self.assertEqual(len(correlate_cross_contract_events(events, auth_failure_window_seconds=900)), 1)
+        events["v3"] = [v3_api(second=901)]
+        self.assertEqual(correlate_cross_contract_events(events, auth_failure_window_seconds=900), [])
 
     def test_deterministic_output_and_empty_batch_rejected(self):
         first = correlate_cross_contract_events(chain())

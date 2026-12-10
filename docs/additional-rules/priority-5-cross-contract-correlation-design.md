@@ -86,3 +86,22 @@ Tests cover positive v1-v2-v3 sequences for both correlation patterns, negative
 cases, multiple incident types in one batch, v4 contextual evidence, contract
 validation, cross-contract duplicate IDs, invalid time windows, and
 deterministic output.
+
+
+## Corrective incident grouping
+
+The corrective integration branch deduplicates alternative successful-login
+paths only when they complete the same initiating failed-login episode and the
+same downstream role-change/data-operation pair. Distinct role-change or
+sensitive-data-operation event IDs remain separate CORR-001 incidents.
+
+For CORR-002, alternative qualifying sessions are deduplicated only when they
+follow the same initiating password-reset episode and precede the same API
+request. Distinct API-request event IDs remain separate incidents.
+
+The earliest qualifying success/session path is retained for each grouping
+key. The selected chain's event IDs are recorded; discarded alternative
+success/session paths are not added to the evidence. Incident IDs are stable
+for the grouping key and change when the downstream action identity changes.
+These IDs are deterministic grouping keys, not proof of provenance or
+malicious intent.
