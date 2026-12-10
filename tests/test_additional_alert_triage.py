@@ -53,6 +53,29 @@ class AdditionalAlertTriageTests(unittest.TestCase):
         with self.assertRaises(AdditionalAlertTriageError):
             build_additional_triage_rows([bad])
 
+    def test_rejects_non_string_messages(self):
+        for invalid in (None, 7, [], {}):
+            with self.subTest(message=invalid):
+                alert = self.alert()
+                alert["message"] = invalid
+                with self.assertRaises(AdditionalAlertTriageError):
+                    build_additional_triage_rows([alert])
+
+    def test_missing_message_defaults_to_empty_string(self):
+        alert = self.alert()
+        alert.pop("message")
+        self.assertEqual(build_additional_triage_rows([alert])[0]["message"], "")
+
+    def test_requires_valid_timezone_aware_iso8601_timestamp(self):
+        for invalid in ("not-a-timestamp", "2026-01-01T00:00:00", "2026-13-01T00:00:00Z"):
+            with self.subTest(timestamp=invalid):
+                with self.assertRaises(AdditionalAlertTriageError):
+                    build_additional_triage_rows([self.alert(timestamp=invalid)])
+        for valid in ("2026-01-01T00:00:00Z", "2026-01-01T02:00:00+02:00"):
+            with self.subTest(timestamp=valid):
+                row = build_additional_triage_rows([self.alert(timestamp=valid)])[0]
+                self.assertEqual(row["detection_timestamp"], valid)
+
     def test_rejects_non_list_and_non_object_alerts(self):
         with self.assertRaises(AdditionalAlertTriageError):
             build_additional_triage_rows({})
