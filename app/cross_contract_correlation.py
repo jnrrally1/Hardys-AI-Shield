@@ -159,10 +159,10 @@ def correlate_cross_contract_events(
             key = (event["username"], event["simulated_source_id"], event["owner_username"])
             sensitive_operations.setdefault(key, []).append(event)
 
-    # Retain only the earliest complete chain per rule, actor, source, and
-    # initiating failure/reset. Later downstream events do not create duplicate
-    # incidents for the same initiating episode.
-    corr1_best: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+    # Deduplicate alternative successful-login paths for the same initiating
+    # episode and same downstream role-change/data-operation pair. Distinct
+    # downstream actions remain separate incidents.
+    corr1_best: dict[tuple[str, str, str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
     for actor_source, actor_failures in sorted(failures.items()):
         actor, source_id = actor_source
         ordered_failures = sorted(actor_failures, key=lambda e: (e["timestamp"], e["event_id"]))
@@ -195,12 +195,16 @@ def correlate_cross_contract_events(
                         continue
                     chain_events = selected_failures + [success, role_change, operation]
                     chain_ids = [event["event_id"] for event in chain_events]
-                    group_key = (actor, source_id, first_failure["event_id"])
-                    candidate_order = (operation_time, role_time, success_time, tuple(chain_ids))
+                    group_key = (
+                        actor, source_id, first_failure["event_id"],
+                        role_change["event_id"], operation["event_id"],
+                    )
+                    candidate_order = (success_time, operation_time, role_time, tuple(chain_ids))
                     if group_key not in corr1_best or candidate_order < corr1_best[group_key][0]:
                         context_ids = _environment_context(batches["v4"], source_id, first_time, operation_time)
                         incident_id = "SIMINC-" + sha256("|".join([
-                            "CORR-001", actor, source_id, first_failure["event_id"]
+                            "CORR-001", actor, source_id, first_failure["event_id"],
+                            role_change["event_id"], operation["event_id"],
                         ]).encode("utf-8")).hexdigest()[:20]
                         corr1_best[group_key] = (candidate_order, {
                             "incident_id": incident_id,
@@ -222,7 +226,9 @@ def correlate_cross_contract_events(
                         })
                     break
 
-    corr2_best: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+    # For each initiating reset episode and distinct API request, retain the
+    # earliest qualifying session. Separate API requests remain identifiable.
+    corr2_best: dict[tuple[str, str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
     for actor_source, reset_events in sorted(password_resets.items()):
         actor, source_id = actor_source
         ordered_resets = sorted(reset_events, key=lambda e: (e["timestamp"], e["event_id"]))
@@ -248,12 +254,15 @@ def correlate_cross_contract_events(
                     continue
                 chain_events = selected_resets + [session, api_event]
                 chain_ids = [event["event_id"] for event in chain_events]
-                group_key = (actor, source_id, first_reset["event_id"])
-                candidate_order = (api_time, session_time, tuple(chain_ids))
+                group_key = (
+                    actor, source_id, first_reset["event_id"], api_event["event_id"]
+                )
+                candidate_order = (session_time, api_time, tuple(chain_ids))
                 if group_key not in corr2_best or candidate_order < corr2_best[group_key][0]:
                     context_ids = _environment_context(batches["v4"], source_id, first_time, api_time)
                     incident_id = "SIMINC-" + sha256("|".join([
-                        "CORR-002", actor, source_id, first_reset["event_id"]
+                        "CORR-002", actor, source_id, first_reset["event_id"],
+                        api_event["event_id"],
                     ]).encode("utf-8")).hexdigest()[:20]
                     corr2_best[group_key] = (candidate_order, {
                         "incident_id": incident_id,
