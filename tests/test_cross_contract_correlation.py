@@ -236,30 +236,53 @@ class CrossContractCorrelationTests(unittest.TestCase):
         self.assertIn(event_id(42), incidents[0]["contributing_event_ids"])
         self.assertNotIn(event_id(44), incidents[0]["contributing_event_ids"])
 
-    def test_corr001_same_first_failure_keeps_earliest_complete_chain(self):
+    def test_corr001_deduplicates_successes_but_preserves_distinct_downstream_actions(self):
         events = chain()
         events["v1"].append(v1(5, "login_success", second=12))
         events["v1"].append(v1(6, "login_failed", second=4))
         events["v2"].append(v2_role_change(number=11, second=11))
         events["v3"].append(v3_export(number=21, second=12))
         incidents = correlate_cross_contract_events(events)
-        self.assertEqual(len(incidents), 1)
-        self.assertEqual(incidents[0]["contributing_event_ids"], [
-            event_id(1), event_id(2), event_id(3), event_id(6),
-            event_id(4), event_id(11), event_id(21),
-        ])
-        self.assertNotIn(event_id(5), incidents[0]["contributing_event_ids"])
+        self.assertEqual(len(incidents), 2)
+        by_operation = {item["contributing_event_ids"][-1]: item for item in incidents}
+        self.assertEqual(
+            by_operation[event_id(21)]["contributing_event_ids"],
+            [event_id(1), event_id(2), event_id(3), event_id(6),
+             event_id(4), event_id(11), event_id(21)],
+        )
+        self.assertEqual(
+            by_operation[event_id(20)]["contributing_event_ids"],
+            [event_id(1), event_id(2), event_id(3), event_id(6),
+             event_id(4), event_id(10), event_id(20)],
+        )
+        self.assertNotIn(event_id(5), {
+            event_id for incident in incidents
+            for event_id in incident["contributing_event_ids"]
+        })
 
-    def test_corr002_same_first_reset_keeps_earliest_complete_chain(self):
+    def test_corr002_deduplicates_sessions_for_same_api_request(self):
         events = recovery_chain()
         events["v1"].append(v1_reset(44, 3))
-        events["v2"].append(v2_session(number=45, second=18))
-        events["v3"].append(v3_api(number=46, second=19))
+        events["v2"].append(v2_session(number=45, second=22))
         incidents = correlate_cross_contract_events(events)
         self.assertEqual(len(incidents), 1)
         self.assertEqual(incidents[0]["contributing_event_ids"], [
-            event_id(40), event_id(41), event_id(44), event_id(45), event_id(46),
+            event_id(40), event_id(41), event_id(44), event_id(42), event_id(43),
         ])
+
+    def test_corr002_preserves_distinct_api_requests_for_same_reset_episode(self):
+        events = recovery_chain()
+        events["v3"].append(v3_api(number=46, second=31))
+        incidents = correlate_cross_contract_events(events)
+        self.assertEqual(len(incidents), 2)
+        self.assertEqual(
+            {item["contributing_event_ids"][-1] for item in incidents},
+            {event_id(43), event_id(46)},
+        )
+        self.assertTrue(all(
+            item["contributing_event_ids"][-2] == event_id(42)
+            for item in incidents
+        ))
 
     def test_corr001_auth_failure_window_includes_exact_boundary_only(self):
         events = {
