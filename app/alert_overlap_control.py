@@ -5,9 +5,10 @@ or replace any versioned event/alert contract. Callers must obtain alerts from
 the existing validated dispatchers and label each batch with its contract.
 """
 from __future__ import annotations
+from bisect import bisect_right
 from collections import defaultdict
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -76,6 +77,14 @@ def _normalise(envelopes: Any) -> list[dict[str, Any]]:
         records.append({"contract_version": contract, "rule_id": rule_id,
                         "event_ids": sorted(refs), "timestamp": timestamp,
                         "alert": payload, "fingerprint": fingerprint})
+    # One synthetic event identifier belongs to exactly one contract family.
+    event_contracts: dict[str, str] = {}
+    for record in records:
+        for event_id in record["event_ids"]:
+            previous_contract = event_contracts.setdefault(event_id, record["contract_version"])
+            if previous_contract != record["contract_version"]:
+                raise AlertOverlapError("An event ID cannot be reused across contract versions")
+
     return records
 
 
@@ -105,29 +114,60 @@ def aggregate_overlapping_alerts(
         raise AlertOverlapError("Unique alert limit exceeded")
 
     parent = list(range(len(unique)))
+    component_start = [item["timestamp"] for item in unique]
+    component_end = [item["timestamp"] for item in unique]
+
     def find(index: int) -> int:
         while parent[index] != index:
             parent[index] = parent[parent[index]]
             index = parent[index]
         return index
+
     def union(left: int, right: int) -> None:
         a, b = find(left), find(right)
-        if a != b:
-            parent[max(a, b)] = min(a, b)
+        if a == b:
+            return
+        root, other = min(a, b), max(a, b)
+        merged_start = min(component_start[a], component_start[b])
+        merged_end = max(component_end[a], component_end[b])
+        # Bound the complete component, not only its pairwise links.
+        if (merged_end - merged_start).total_seconds() > correlation_window_seconds:
+            return
+        parent[other] = root
+        component_start[root] = merged_start
+        component_end[root] = merged_end
 
-    event_indexes: dict[str, list[int]] = defaultdict(list)
+    event_masks: dict[str, int] = {}
+    timestamps = [item["timestamp"] for item in unique]
     for index, item in enumerate(unique):
         for event_id in item["event_ids"]:
-            event_indexes[event_id].append(index)
-    for indexes in event_indexes.values():
-        for position, left in enumerate(indexes):
-            left_time = unique[left]["timestamp"]
-            for right in indexes[position + 1:]:
-                delta = (unique[right]["timestamp"] - left_time).total_seconds()
-                if delta > correlation_window_seconds:
-                    break
-                if delta >= 0:
-                    union(left, right)
+            event_masks[event_id] = event_masks.get(event_id, 0) | (1 << index)
+
+    # Remember every pair once. A rejected union can never become valid later:
+    # component time spans only stay the same or grow as components merge.
+    # Bit masks let later shared event IDs skip already-attempted pairs without
+    # enumerating the same dense pair sets over and over.
+    seen_rights = [0] * len(unique)
+    for event_mask in event_masks.values():
+        remaining = event_mask
+        while remaining:
+            left_bit = remaining & -remaining
+            left = left_bit.bit_length() - 1
+            remaining ^= left_bit
+
+            upper = bisect_right(
+                timestamps,
+                unique[left]["timestamp"] + timedelta(seconds=correlation_window_seconds),
+                lo=left + 1,
+            )
+            later_window = ((1 << upper) - 1) ^ ((1 << (left + 1)) - 1)
+            candidates = event_mask & later_window & ~seen_rights[left]
+            while candidates:
+                right_bit = candidates & -candidates
+                right = right_bit.bit_length() - 1
+                candidates ^= right_bit
+                seen_rights[left] |= right_bit
+                union(left, right)
 
     components: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for index, item in enumerate(unique):
@@ -166,7 +206,9 @@ def aggregate_overlapping_alerts(
         "incident_count": len(incidents), "incidents": incidents,
         "limitations": [
             "Inputs must already be validated outputs from their own v1-v4 detector dispatchers; this layer does not validate native alert contracts.",
-            "Only shared synthetic event references create links; distinct references are not joined by username, source, or temporal proximity alone.",
+            "An event ID may belong to only one contract version; cross-contract ID reuse is rejected before grouping.",
+            "Only shared synthetic event references within the same contract create links; distinct references are not joined by username, source, or temporal proximity alone.",
+            "Every incident component is bounded by its complete first-to-last timestamp span, not merely by pairwise links.",
             "Incident IDs are deterministic grouping keys, not signatures, provenance, or proof of authenticity.",
             "Duplicate suppression preserves the original alert and duplicate count inside the incident; it does not delete evidence.",
             "All incidents are advisory review records; no blocking, remediation, or live-system action occurs.",

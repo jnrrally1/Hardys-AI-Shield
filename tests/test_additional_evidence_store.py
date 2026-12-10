@@ -218,11 +218,15 @@ class AdditionalEvidenceStoreTests(unittest.TestCase):
             saved = persist_verified_additional_batch(
                 path, "additional-evidence-v1", events, v1_configuration(), v1_alerts(events),
             )
-            with sqlite3.connect(path) as connection:
-                connection.execute(
-                    "UPDATE evidence_batches SET alerts_json = ? WHERE batch_id = ?",
-                    (json.dumps([]), saved["batch_id"]),
-                )
+            connection = sqlite3.connect(path)
+            try:
+                with connection:
+                    connection.execute(
+                        "UPDATE evidence_batches SET alerts_json = ? WHERE batch_id = ?",
+                        (json.dumps([]), saved["batch_id"]),
+                    )
+            finally:
+                connection.close()
             with self.assertRaises(AdditionalEvidenceStoreError):
                 load_verified_additional_batch(path, saved["batch_id"])
 

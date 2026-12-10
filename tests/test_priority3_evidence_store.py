@@ -1,6 +1,7 @@
 """Temporary-database tests for the additive Priority 3 evidence store."""
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,7 +66,7 @@ class Priority3EvidenceStoreTests(unittest.TestCase):
             path = Path(directory) / "priority3-test.sqlite"
             initialize_priority3_evidence_store(path)
             saved = persist_priority3_evidence_set(path, events, alerts)
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection, connection:
                 connection.execute(
                     "UPDATE priority3_evidence_sets SET alerts_json=? WHERE evidence_set_id=?",
                     (json.dumps([]), saved["evidence_set_id"]),
