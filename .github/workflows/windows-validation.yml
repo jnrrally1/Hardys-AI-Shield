@@ -1,6 +1,7 @@
 name: P6 Windows validation
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - additional-rules/p6-windows-validation
