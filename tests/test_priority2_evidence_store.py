@@ -1,5 +1,6 @@
 """Tests for isolated Priority 2 evidence persistence and reviewer summaries."""
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,7 +71,7 @@ class Priority2EvidenceStoreTests(unittest.TestCase):
     def test_reader_detects_database_content_tampering(self):
         saved = persist_priority2_evidence_set(self.path, [web_event()],
                                                 detect_sql_injection_indicators([web_event()]))
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("UPDATE priority2_evidence_sets SET alerts_json='[]'")
         self.assertEqual(verify_priority2_evidence_set(self.path, saved["evidence_set_id"])["status"],
                          "invalid")
