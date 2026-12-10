@@ -244,23 +244,30 @@ class CrossContractCorrelationTests(unittest.TestCase):
         events["v3"].append(v3_export(number=21, second=12))
         events["v3"].append(v3_export(number=22, second=31))
         incidents = correlate_cross_contract_events(events)
-        self.assertEqual(len(incidents), 3)
-        by_operation = {item["contributing_event_ids"][-1]: item for item in incidents}
-        self.assertEqual(
-            by_operation[event_id(21)]["contributing_event_ids"],
-            [event_id(1), event_id(2), event_id(3), event_id(6),
-             event_id(4), event_id(11), event_id(21)],
-        )
-        self.assertEqual(
-            by_operation[event_id(20)]["contributing_event_ids"],
-            [event_id(1), event_id(2), event_id(3), event_id(6),
-             event_id(4), event_id(10), event_id(20)],
-        )
-        self.assertEqual(
-            by_operation[event_id(22)]["contributing_event_ids"],
-            [event_id(1), event_id(2), event_id(3), event_id(6),
-             event_id(4), event_id(10), event_id(22)],
-        )
+        self.assertEqual(len(incidents), 5)
+        by_pair = {
+            (item["contributing_event_ids"][-2], item["contributing_event_ids"][-1]): item
+            for item in incidents
+        }
+        self.assertEqual(set(by_pair), {
+            (event_id(11), event_id(20)),
+            (event_id(11), event_id(21)),
+            (event_id(11), event_id(22)),
+            (event_id(10), event_id(20)),
+            (event_id(10), event_id(22)),
+        })
+        expected_prefix = [event_id(1), event_id(2), event_id(3), event_id(6), event_id(4)]
+        for (role_id, operation_id), incident in by_pair.items():
+            self.assertEqual(
+                incident["contributing_event_ids"],
+                expected_prefix + [role_id, operation_id],
+            )
+        # The later successful login (event 5) must not create duplicate
+        # incidents for downstream action pairs it can also qualify for.
+        self.assertNotIn(event_id(5), {
+            contributing_id for incident in incidents
+            for contributing_id in incident["contributing_event_ids"]
+        })
         self.assertNotIn(event_id(5), {
             event_id for incident in incidents
             for event_id in incident["contributing_event_ids"]
