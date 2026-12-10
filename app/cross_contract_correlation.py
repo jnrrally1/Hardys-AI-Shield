@@ -224,7 +224,7 @@ def correlate_cross_contract_events(
                             "interpretation": ("A synthetic multi-contract sequence warrants review; "
                                                "correlation does not prove compromise, causation, or data exfiltration."),
                         })
-                    break
+
 
     # For each initiating reset episode and distinct API request, retain the
     # earliest qualifying session. Separate API requests remain identifiable.
@@ -283,7 +283,7 @@ def correlate_cross_contract_events(
                                            "sequence warrants review; correlation does not prove account takeover "
                                            "or successful unauthorized access."),
                     })
-                break
+
 
     incidents = [item[1] for item in corr1_best.values()] + [item[1] for item in corr2_best.values()]
     unique = {incident["incident_id"]: incident for incident in incidents}
