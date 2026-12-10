@@ -90,12 +90,18 @@ deterministic output.
 
 ## Corrective incident grouping
 
-The corrective integration branch groups multiple successful logins that
-complete the same selected failed-login episode and lead to the same role
-change/data operation into one CORR-001 incident. It also groups multiple
-qualifying sessions following the same selected password-reset episode and
-preceding the same API-authentication inconsistency into one CORR-002 incident.
-All qualifying success/session event IDs remain in the incident evidence.
-Distinct initiating failure/reset sets, role changes, data operations, or API
-requests remain separately identifiable. Incident IDs are stable grouping keys,
-not proof of provenance or malicious intent.
+The corrective integration branch deduplicates alternative successful-login
+paths only when they complete the same initiating failed-login episode and the
+same downstream role-change/data-operation pair. Distinct role-change or
+sensitive-data-operation event IDs remain separate CORR-001 incidents.
+
+For CORR-002, alternative qualifying sessions are deduplicated only when they
+follow the same initiating password-reset episode and precede the same API
+request. Distinct API-request event IDs remain separate incidents.
+
+The earliest qualifying success/session path is retained for each grouping
+key. The selected chain's event IDs are recorded; discarded alternative
+success/session paths are not added to the evidence. Incident IDs are stable
+for the grouping key and change when the downstream action identity changes.
+These IDs are deterministic grouping keys, not proof of provenance or
+malicious intent.
