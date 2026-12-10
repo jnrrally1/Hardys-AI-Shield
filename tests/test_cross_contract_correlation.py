@@ -242,8 +242,9 @@ class CrossContractCorrelationTests(unittest.TestCase):
         events["v1"].append(v1(6, "login_failed", second=4))
         events["v2"].append(v2_role_change(number=11, second=11))
         events["v3"].append(v3_export(number=21, second=12))
+        events["v3"].append(v3_export(number=22, second=31))
         incidents = correlate_cross_contract_events(events)
-        self.assertEqual(len(incidents), 2)
+        self.assertEqual(len(incidents), 3)
         by_operation = {item["contributing_event_ids"][-1]: item for item in incidents}
         self.assertEqual(
             by_operation[event_id(21)]["contributing_event_ids"],
@@ -254,6 +255,11 @@ class CrossContractCorrelationTests(unittest.TestCase):
             by_operation[event_id(20)]["contributing_event_ids"],
             [event_id(1), event_id(2), event_id(3), event_id(6),
              event_id(4), event_id(10), event_id(20)],
+        )
+        self.assertEqual(
+            by_operation[event_id(22)]["contributing_event_ids"],
+            [event_id(1), event_id(2), event_id(3), event_id(6),
+             event_id(4), event_id(10), event_id(22)],
         )
         self.assertNotIn(event_id(5), {
             event_id for incident in incidents
