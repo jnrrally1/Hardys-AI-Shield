@@ -400,7 +400,7 @@ def _batch_connection(database_path: str | Path, *, read_only: bool = False) -> 
     verify_batch_database(database_path)
     path = Path(database_path).expanduser()
     target = path.resolve().as_uri() + ("?mode=ro" if read_only else "")
-    connection = sqlite3.connect(target, uri=read_only, timeout=10)
+    connection = sqlite3.connect(target, uri=True, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:

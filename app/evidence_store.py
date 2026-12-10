@@ -252,7 +252,7 @@ def _connect(database_path: str | Path, read_only: bool = False) -> sqlite3.Conn
     verify_evidence_database(database_path)
     path = Path(database_path).expanduser().resolve()
     uri = path.as_uri() + ("?mode=ro" if read_only else "")
-    connection = sqlite3.connect(uri, uri=read_only, timeout=10)
+    connection = sqlite3.connect(uri, uri=True, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
