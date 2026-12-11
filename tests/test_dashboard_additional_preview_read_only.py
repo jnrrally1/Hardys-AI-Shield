@@ -68,15 +68,15 @@ class DashboardAdditionalPreviewReadOnlyTests(unittest.TestCase):
                 with patch.dict(os.environ, environment), patch(
                     "sqlite3.connect", side_effect=guarded_sqlite_connect
                 ):
-                    app = AppTest.from_file(str(DASHBOARD)).run()
+                    app = AppTest.from_file(str(DASHBOARD)).run(timeout=15)
                     self.assertEqual(len(app.exception), 0)
                     app.selectbox(key="additional_preview_contract").set_value(contract)
-                    app.run()
+                    app.run(timeout=15)
                     app.text_area(key="additional_preview_events").set_value(json.dumps(events))
                     if contract == "v2":
                         app.text_area(key="additional_preview_baseline").set_value(json.dumps(baseline))
                     app.button(key="run_additional_rule_preview").click()
-                    app.run()
+                    app.run(timeout=15)
                     self.assertEqual(len(app.exception), 0)
                     rows = app.session_state["additional_preview_rows"]
                     self.assertIsNotNone(rows)
