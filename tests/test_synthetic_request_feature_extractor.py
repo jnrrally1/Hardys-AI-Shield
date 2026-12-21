@@ -35,14 +35,40 @@ class SyntheticRequestFeatureExtractorTests(unittest.TestCase):
         self.assertEqual(event["pattern_codes"], [])
         self.assertNotIn("synthetic_request_sample", event)
 
+    def test_benign_file_parameter_is_not_classified_as_file_inclusion(self):
+        for value in ("/download?file=template.inc", "/account?include=profile"):
+            with self.subTest(value=value):
+                event = extract_synthetic_request_features(sample(value))
+                self.assertNotIn("file_inclusion", event["pattern_codes"])
+
     def test_synthetic_sample_maps_multiple_web_indicators(self):
         event = extract_synthetic_request_features(sample(
-            "/search?q=' OR 1=1&next=../private&file=template.inc"
+            "/search?q=' OR 1=1&next=../private&file=../private/template.inc"
         ))
         self.assertEqual(
             event["pattern_codes"],
             ["sqli", "path_traversal", "file_inclusion"],
         )
+
+    def test_explicit_remote_or_stream_include_target_is_classified(self):
+        for value in (
+            "/view?file=https://example.invalid/payload",
+            "/view?include=php://filter/resource=config",
+            "/view?template=../private/template.inc",
+        ):
+            with self.subTest(value=value):
+                event = extract_synthetic_request_features(sample(value))
+                self.assertIn("file_inclusion", event["pattern_codes"])
+
+    def test_percent_encoded_indicators_are_examined_once_decoded(self):
+        sqli = extract_synthetic_request_features(
+            sample("/search?q=%27%20OR%201%3D1")
+        )
+        traversal = extract_synthetic_request_features(
+            sample("/view?next=%252e%252e%252fprivate")
+        )
+        self.assertIn("sqli", sqli["pattern_codes"])
+        self.assertIn("path_traversal", traversal["pattern_codes"])
 
     def test_extracted_event_reaches_existing_web_detector(self):
         event = extract_synthetic_request_features(sample("/search?q=' OR 1=1"))
