@@ -25,6 +25,12 @@ or dashboard contracts.
 - Grouping is deterministic and input-order independent. Candidate pairs are
   processed in deterministic timestamp/event-reference order and evaluated
   once globally, even when two alerts share multiple references.
+- Event-reference membership is not globally exclusive across incidents: when
+  alerts sharing one reference fall outside the configured time window, they
+  remain in separate bounded incidents and that reference appears in each.
+  Consumers must not assume incident event-ID sets are disjoint. This is the
+  intentional consequence of time-bounded grouping, not a cross-contract ID
+  collision; reuse of one ID across contract versions is still rejected.
 - Bit masks bound repeated candidate generation; the maximum-fanout regression
   test exercises 1,000 unique alerts with 500 shared references each.
 - Input, unique-alert, event-reference, timestamp, contract, rule-ID, and
