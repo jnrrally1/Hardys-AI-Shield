@@ -1,7 +1,7 @@
 # Phase 1 — final audit status (1 January 2027)
 
 **Repository:** `jnrrally1/Hardys-AI-Shield`  
-**Audited main commit:** `af9faef18cd2094f7f25561406a9135d1648aa6a`  
+**Audited main commit:** `15711423702547fb999fad763f7e53193a7d5d58`  
 **Scope:** integrated rule-based P1–P8 system, corrective audits, local Windows test and benchmark evidence, and isolated dashboard/operator rehearsal.  
 **Data boundary:** synthetic and fictional data only. No live University of Ghana/iEnabler systems, logs, accounts, or networks were accessed.
 
@@ -15,13 +15,14 @@ The latest main commit includes the P6 clarification from PR #86 and the Phase 1
 
 | Evidence | Result | Scope |
 |---|---|---|
-| GitHub Actions run #426 on main commit `af9faef` | Success | Post-merge push workflow; Python tests |
+| GitHub Actions run #426 on main commit `af9faef` | Success | Earlier post-merge push workflow; Python tests |
 | User-run latest saved Windows full-suite reports | 544 tests passed; 0 failures | Python 3.15.3; both `phase1-final-test-results.txt` and `phase1-local-test-results.txt` report OK |
 | User-run focused P4/P6 modules on updated main | 40 tests passed; 0 failures | Synthetic request extractor, request classifier, and alert-overlap-control tests; includes post-PR #86 regression |
 | PR #81 / Actions run #413 | Success | P4 synthetic request false-positive correction |
 | PR #86 / Actions run #420 | Success; merged | P6 time-bounded shared-event-reference clarification and regression test |
 | PR #87 / Actions run #421 | Success; merged | P2/P3 SQLite sidecar protection |
 | PR #88 / Actions run #425 | Success; merged | Phase 1 audit-status documentation update |
+| PR #89 / Actions run #427 | Success; merged | Records local rehearsal and performance-provenance follow-up; full PR CI passed on the PR head |
 
 An earlier Windows full-suite run reported 550 tests with two skips for Windows symlink limitations. The two latest saved result files report 544 tests and OK. These are retained as separate historical reports; this audit uses the latest saved report pair and does not try to reconcile the differing collection counts.
 
@@ -54,9 +55,9 @@ The local P1–P3 benchmark files report:
 
 Together these are 124 synthetic scenarios and 868 repetitions. Each benchmark is marked synthetic-only and `measurement_only_no_threshold_configured`; they do not establish an acceptance threshold, production SLO, or production capacity.
 
-The general Phase 1 performance report covers 16 workloads (sparse, dense, mixed, and same-timestamp) with 12 operations per workload. All reported correctness checks were true, there were no failed operations, replay matched, and strict parsing passed. The maximum reported workload duration was 21.337 seconds against the report's 30-second cutoff.
+The general Phase 1 performance rerun is saved locally as `phase1-performance-results-1571142.json`. It was executed on main commit `15711423702547fb999fad763f7e53193a7d5d58` (PR #89 merge), with the exact SHA captured in `environment.git_commit`. It covers 16 workloads (sparse, dense, mixed, and same-timestamp; 100, 500, 1,000, and 2,000 events) with 12 operations per workload, for 192 operations total. All operation correctness checks passed; all 16 strict-parser and independent-replay preflights passed; all 192 operations were measured with zero cutoff results. The slowest reported operation sample was 22.093 seconds, below the configured 30-second per-sample cutoff.
 
-**Provenance limitation:** the performance report's `environment.git_commit` field is blank. The report therefore cannot be tied conclusively to the exact audited main commit. The report is retained as synthetic measurement evidence only, not as verified performance acceptance for commit `af9faef`. Its workload seed and scaling-ground-truth limitations, and its non-interruptible synchronous operation sampling, also remain as recorded in the report.
+This closes the earlier missing-commit-metadata gap for this new local report. It remains synthetic measurement evidence, not performance acceptance: no performance threshold is configured. The report's workload seed and scaling-ground-truth limitations, and its non-interruptible synchronous operation sampling, also remain as recorded in the report.
 
 The fixed-label functional suites and authored synthetic scenarios validate expected behavior on the fixtures they contain. They are not statistically representative estimates of real-world precision, recall, false-positive rates, or attack detection effectiveness. No production throughput, capacity, latency SLA, or real-world detection-accuracy claim is made here.
 
@@ -87,12 +88,12 @@ The rehearsal verifies the local synthetic generation, detection, persistence, a
 ## 7. Phase 1 decision
 
 **Repository implementation and automated tests:** PASS for the documented synthetic prototype scope.  
-**Current main Python CI:** PASS (post-merge run #426 on `af9faef`).  
+**Current main Python CI:** PR #89 full CI run #427 passed on the PR head before merge; a post-merge workflow on `1571142` was not verified in this audit update.  
 **Latest saved local Windows Python 3.15.3 full-suite reports:** PASS (544 tests, 0 failures).  
 **P4/P6 focused local regression tests on updated main:** PASS (40 tests).  
 **P1–P3 synthetic scenario checks:** PASS for the reported scenarios; measurement-only, with no configured acceptance thresholds.  
 **Isolated local dashboard rehearsal and persistence:** PASS (3 simulated events, 1 simulated alert; default database untouched).  
-**Performance acceptance tied to the audited commit:** NOT ESTABLISHED because the performance report has no Git commit metadata and no threshold is configured.  
+**Synthetic performance rerun tied to the audited commit:** PASS for provenance, correctness, and measured completion (192 operations; 0 cutoffs; slowest sample 22.093 seconds). **Performance acceptance:** NOT ESTABLISHED because no acceptance threshold is configured.  
 **Local Windows Python 3.13 verification:** NOT PERFORMED.  
 **Production, institutional, or live-system readiness:** NOT CLAIMED.
 
