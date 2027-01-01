@@ -19,7 +19,7 @@ The latest main commit includes the Priority 2/3 SQLite sidecar-protection repai
 | User-run Windows full suite on main | 550 tests passed; 2 skipped; 0 failures | Python 3.15.3; skips were Windows symlink limitations |
 | User-run focused P4/P6 modules | 40 tests passed; 0 failures | Synthetic extractor, classifier, and alert-overlap-control tests |
 | PR #81 / Actions run #413 | Success | P4 synthetic request false-positive correction |
-| PR #86 / Actions run #420 | Success | P6 time-bounded shared-event-reference clarification and regression test |
+| PR #86 / Actions run #420 | Success; merged 1 January 2027 | P6 time-bounded shared-event-reference clarification and regression test |
 | PR #87 / Actions run #421 | Success; merged | P2/P3 SQLite sidecar protection |
 
 The Python 3.13 workflow is configured in `.github/workflows/tests.yml`. The successful main run #422 establishes that the configured Python 3.13 CI environment passed. The user's local Python 3.15.3 full-suite and focused-module results are separate Windows evidence. Python 3.13 was not installed locally, so a local Windows Python 3.13 run has not been performed.
@@ -36,7 +36,7 @@ Residual limitation: matching remains heuristic. This does not establish real-wo
 
 The P6 grouping algorithm bounds complete incident spans and rejects event-ID reuse across different contract versions. A shared event reference can intentionally appear in two separate incidents when the corresponding alerts fall outside the configured time window; consumers must not assume incident event-reference sets are globally disjoint.
 
-PR #86 adds this explicit contract to the P6 audit documentation and README and strengthens the regression test to assert that the shared reference is retained in both incidents. Its GitHub Actions run #420 passed. **PR #86 remains open in the repository snapshot reviewed for this report; it has not been treated as merged or as part of main.** The user's 40 focused tests on main do not substitute for running the new PR #86 regression on the PR branch.
+PR #86 adds this explicit contract to the P6 audit documentation and README and strengthens the regression test to assert that the shared reference is retained in both incidents. Its GitHub Actions run #420 passed, and it was merged to `main` on 1 January 2027 (merge commit `5107effbce7cd1666795d124b575ac6cce5acc4f`). The new regression passed in PR CI. The user's earlier 40-test focused run was performed before this merge and therefore did not include the new regression; rerun the focused P6 tests on updated `main` as a final local confirmation.
 
 ### P2/P3 — SQLite sidecar protection
 
@@ -59,7 +59,7 @@ The local benchmark/evidence files are operator-generated and remain untracked l
 
 ## 6. Remaining acceptance work
 
-1. Review and, when satisfied, merge PR #86 through the normal PR workflow; then verify post-merge CI and rerun the focused P6 regression on the updated main checkout.
+1. PR #86 is merged after its CI passed. Verify post-merge CI and rerun the focused P6 regression on the updated main checkout.
 2. Complete the local performance evidence review: confirm the reports were generated from the same exact checkout and Python environment, inspect all report metadata, and run the repository's acceptance validator if its required inputs and thresholds are satisfied. Do not alter or delete the existing local evidence files.
 3. Keep Python 3.13 local Windows verification marked untested unless that interpreter is installed and the full suite is run there. The configured CI run is already green.
 4. Complete the local dashboard/operator rehearsal only with an explicitly new unused database path after checking for the database, identity marker, and SQLite sidecars. Do not touch the existing default database.
@@ -70,7 +70,7 @@ The local benchmark/evidence files are operator-generated and remain untracked l
 **Current main Python 3.13 CI:** PASS (run #422).  
 **User's local Windows Python 3.15.3 full suite:** PASS (550 passed, 2 skipped).  
 **P4 focused tests:** PASS (included in the user's 40-test focused run).  
-**P6 focused tests:** PASS for the current main implementation; the additional PR #86 regression remains pending merge and main-branch re-verification.  
+**P6 focused tests:** PR #86 regression passed in CI and is merged; local focused re-verification on the updated main checkout remains pending.  
 **Local measured performance acceptance:** PENDING final evidence review and acceptance-gate confirmation.  
 **Production, institutional, or live-system readiness:** NOT CLAIMED.
 
