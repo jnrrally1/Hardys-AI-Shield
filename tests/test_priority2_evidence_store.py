@@ -4,6 +4,7 @@ from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.priority2_detections import detect_sql_injection_indicators
 from app.priority2_evidence_store import (
@@ -67,6 +68,51 @@ class Priority2EvidenceStoreTests(unittest.TestCase):
         with self.assertRaises(Priority2StoreError):
             initialize_priority2_evidence_store(self.path)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_initializer_refuses_existing_sqlite_sidecars_and_preserves_them(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(sidecar=suffix), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "priority2-sidecar-test.db"
+                sidecar = Path(f"{path}{suffix}")
+                sentinel = f"SYNTHETIC-SENTINEL-{suffix}"
+                sidecar.write_text(sentinel, encoding="utf-8")
+
+                with self.assertRaises(Priority2StoreError):
+                    initialize_priority2_evidence_store(path)
+
+                self.assertEqual(sidecar.read_text(encoding="utf-8"), sentinel)
+                self.assertFalse(path.exists())
+
+    def test_initializer_refuses_symlinked_sqlite_sidecar(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "priority2-sidecar-test.db"
+            target = Path(directory) / "sentinel-target"
+            target.write_text("keep-me", encoding="utf-8")
+            sidecar = Path(f"{path}-wal")
+            try:
+                sidecar.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable on this system")
+
+            with self.assertRaises(Priority2StoreError):
+                initialize_priority2_evidence_store(path)
+
+            self.assertTrue(sidecar.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep-me")
+            self.assertFalse(path.exists())
+
+    def test_failed_initialization_leaves_partial_database_for_inspection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "priority2-sidecar-test.db"
+            with patch(
+                "app.priority2_evidence_store.sqlite3.connect",
+                side_effect=sqlite3.OperationalError("synthetic initialization failure"),
+            ):
+                with self.assertRaises(Priority2StoreError):
+                    initialize_priority2_evidence_store(path)
+
+            self.assertTrue(path.is_file())
+            self.assertEqual(path.stat().st_size, 0)
 
     def test_reader_detects_database_content_tampering(self):
         saved = persist_priority2_evidence_set(self.path, [web_event()],
