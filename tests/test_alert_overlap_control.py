@@ -87,10 +87,15 @@ class AlertOverlapControlTests(unittest.TestCase):
             ])
 
     def test_outside_window_does_not_link_even_with_same_event_reference(self):
+        shared_event_id = "SIM-EVENT-0008"
         result = aggregate_overlapping_alerts([
-            envelope("WEB-001", ["SIM-EVENT-0008"], 1),
-            envelope("WEB-002", ["SIM-EVENT-0008"], 20)], correlation_window_seconds=5)
+            envelope("WEB-001", [shared_event_id], 1),
+            envelope("WEB-002", [shared_event_id], 20)], correlation_window_seconds=5)
         self.assertEqual(result["incident_count"], 2)
+        self.assertEqual(
+            [incident["related_event_ids"] for incident in result["incidents"]],
+            [[shared_event_id], [shared_event_id]],
+        )
 
     def test_input_order_does_not_change_incidents(self):
         cases = [envelope("WEB-001", ["SIM-EVENT-0009"], 1),
