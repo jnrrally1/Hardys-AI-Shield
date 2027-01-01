@@ -47,10 +47,20 @@ def _path(value: str | Path) -> Path:
     return path
 
 
+def _reject_existing_sqlite_sidecars(path: Path) -> None:
+    """Refuse initialization when any related SQLite sidecar already exists."""
+    sidecars = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
+    if any(item.exists() or item.is_symlink() for item in sidecars):
+        raise Priority3StoreError(
+            "A SQLite sidecar already exists; refusing to initialize this database path"
+        )
+
+
 def initialize_priority3_evidence_store(database_path: str | Path) -> dict[str, Any]:
     """Exclusively create a new store; never overwrite or migrate an existing file."""
     path = _path(database_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _reject_existing_sqlite_sidecars(path)
     try:
         descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
     except FileExistsError:
@@ -61,6 +71,7 @@ def initialize_priority3_evidence_store(database_path: str | Path) -> dict[str, 
     connection = None
     store_id = str(uuid.uuid4())
     try:
+        _reject_existing_sqlite_sidecars(path)
         connection = sqlite3.connect(path)
         connection.executescript("""
             CREATE TABLE store_metadata (
